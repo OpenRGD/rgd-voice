@@ -137,6 +137,57 @@ class ProgressiveTests(unittest.TestCase):
         self.assertIn(f"--device={SINK}", self.calls[0])
         self.fallback.assert_not_called()
 
+    def test_trace_accounts_for_each_pcm_chunk(self):
+        out = self.run_stream()
+        trace = out["chunk_trace"]
+        self.assertEqual([x["chunk"] for x in trace], [1, 2])
+        self.assertEqual(sum(x["written_bytes"] for x in trace), out["pcm_bytes"])
+        self.assertEqual(out["bytes_written"], out["pcm_bytes"])
+        for row in trace:
+            self.assertEqual(row["pcm_bytes"], row["written_bytes"])
+            self.assertLessEqual(row["produced_seconds"], row["write_started_seconds"])
+            self.assertLessEqual(row["write_started_seconds"], row["write_completed_seconds"])
+            self.assertGreaterEqual(row["queue_wait_seconds"], 0)
+
+    def test_mutable_provider_buffer_is_snapshotted_before_next_chunk(self):
+        first = bytes((10, 0)) * 3200
+        second = bytes((20, 0)) * 3200
+        buf = bytearray(first)
+        changed = threading.Event()
+        received = []
+        original = progressive_audio.RawPulsePlayer.write
+
+        def synth(_path, _text, callback, *, cancel):
+            callback(memoryview(buf), 16000, 1)
+            buf[:] = second
+            changed.set()
+            callback(memoryview(buf), 16000, 1)
+            return {"chunk_count": 2, "pcm_bytes": len(buf) * 2}
+
+        def write(player, pcm, rate, channels):
+            self.assertTrue(changed.wait(2))
+            self.assertIsInstance(pcm, bytes)
+            received.append(pcm)
+            return original(player, pcm, rate, channels)
+
+        with patch.object(self.engine, "synthesize_pcm", side_effect=synth):
+            with patch.object(progressive_audio.RawPulsePlayer, "write", write):
+                out = self.run_stream()
+        self.assertEqual(received, [first, second])
+        self.assertEqual(out["bytes_written"], len(first) + len(second))
+
+    def test_incomplete_chunk_write_after_output_is_not_replayed(self):
+        original = progressive_audio.RawPulsePlayer.write
+        def short_write(player, pcm, rate, channels):
+            return original(player, pcm[:len(pcm) // 2], rate, channels)
+
+        with patch.object(progressive_audio.RawPulsePlayer, "write", short_write):
+            with self.assertRaisesRegex(progressive_audio.ProgressivePlaybackError,
+                                        "incomplete chunk write"):
+                self.run_stream()
+        self.fallback.assert_not_called()
+        self.assertIn("service_error", self.events)
+
     def test_repeated_streams_reuse_same_piper_session(self):
         self.run_stream("Uno. Due.")
         self.run_stream("Tre. Quattro.")
