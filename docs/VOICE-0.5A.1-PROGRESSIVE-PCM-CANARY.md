@@ -1,6 +1,6 @@
 # VOICE-0.5A.1 — Progressive Piper PCM / controlled canary
 
-**Status: DRAFT, NOT MERGED, NOT INSTALLED.** Based on `OpenRGD/rgd-voice/main` commit `22fe6384`. Existing production-like half-duplex full-WAV + paplay workflow is unchanged unless operator explicitly passes `--progressive` to the detached VAD test script.
+**Status: OPERATOR-VALIDATED OPT-IN CANDIDATE, APPROVED FOR SOURCE CONSOLIDATION (29 November 2026); NOT INSTALLED OR ENABLED BY THIS PR.** Runtime code validated at `9366456064a8d38066cf10c07caa6a9d33dc73a1`. The existing half-duplex full-WAV + paplay workflow is unchanged unless the operator explicitly passes `--progressive` to the VAD test script. This is not a production release or a claim of measured acoustic latency.
 
 ## What streaming means here
 
@@ -19,9 +19,13 @@ Source references: https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/API_PY
 - Existing Paky-01 saved profile: `piper:it_IT-serena-high`, no cloud billing. Preset location: `~/.local/share/openrgd/voice-lab/profiles/paky-01-voice-output.json`.
 - A separate detached worktree is all that is necessary. Do not `git checkout` an active worktree, edit a live systemd service or change `module.candidate.json` to installed.
 
-## 1. Create separate experimental worktree
+## 1. Create a separate experimental worktree
+
+Use the following only after the source consolidation is merged to `main`; inspect the selected commit first. Existing worktrees are not updated implicitly.
 
 ```bash
+# Run in a subshell so a failing test cannot close the interactive terminal.
+(
 set -e
 REPO="$HOME/openrgd/repos/rgd-voice"
 WT="$HOME/openrgd/worktrees/rgd-voice-progressive05a1"
@@ -30,10 +34,11 @@ git -C "$REPO" fetch origin
 if [ -e "$WT" ]; then
   echo "Worktree già presente: $WT. Controllarla prima di aggiornare."
 else
-  git -C "$REPO" worktree add --detach "$WT" origin/feat/voice-0.5a1-progressive-pcm
+  git -C "$REPO" worktree add --detach "$WT" origin/main
 fi
 cd "$WT"
 "$PY" -m unittest discover -s tests -q
+)
 ```
 
 ## 2. Read-only API, sink and streamer preflight
@@ -95,7 +100,15 @@ Observe blue listening, purple thinking, green speaking and white idle (actual c
 - To return to the prior pathway, run the old command from the previously tested worktree **without `--progressive`**. No reinstall or Git rollback required.
 - If Piper yields no chunks, if player fails before first PCM, or controls need full-WAV FFmpeg, fallback is allowed. A post-write failure reports an error and does not replay already heard/queued words.
 - CI Python 3.10 + 3.12, local offline tests, hardware measurements and operator-led LED/Bose acceptance are REQUIRED before PR merge.
-- Keep the candidate in Draft, no direct main push, no Console deploy, no activation of generic audio management until the separate PERIPH handoff.
+- Consolidate via reviewed PR only; preserve the explicit `--progressive` opt-in and pre-first-write fallback. No automatic install, Console deploy, generic audio management or registry activation. Any live runtime rollout needs separate operator authorization.
+
+## 6. Acceptance record — 29 November 2026
+
+- Candidate runtime: `9366456064a8d38066cf10c07caa6a9d33dc73a1`; [offline CI](https://github.com/OpenRGD/rgd-voice/actions/runs/46221157606) passed Python 3.10 and 3.12.
+- A/B/C: operator confirmed complete playback of pre-generated WAV, raw PCM and paced raw PCM (1.8s gaps) on Bose A2DP. D: live synthesis and playback, three repetitions of three sentences; all words audible by operator report, nine chunks delivered, every generated PCM byte written. No fallback. Earlier intermittent missing phrases did not recur; the causal mechanism is not proven.
+- Actual VAD/Whisper/Piper ECHO: 3/3 turns complete, Visual enabled, operator confirms correct LED color transitions. No change to commissioned input/output settings.
+- CPU-only paired benchmark, resident Serena High, 10 repeats, three chunks each: median first PCM 1.706s, progressive complete 6.473s, full WAV ready 6.862s. Difference of medians 5.156s (75.1% shorter wait for first PCM availability compared with complete WAV availability). This is not acoustic onset or end-to-end response latency. Host load average 3.09/2.50/2.32; available RAM 7.6 GiB; swap unused.
+- Disposition: opt-in source consolidation approved by the operator; no automatic deployment or default change. Retain issue #6 follow-up for matched same-text/same-sink physical comparison, real acoustic onset and sustained speech continuity under load. The earlier tests support limited lab acceptance, not production/full-duplex certification.
 
 ## Known limitations
 
