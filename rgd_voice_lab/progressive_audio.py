@@ -182,14 +182,23 @@ def speak(profile: dict, text: str, sink: str, *, fallback, cancel=None) -> dict
     stats = {}
     errors = []
     producer_done = []
+    chunk_trace = []
+    next_chunk_index = 0
     player = RawPulsePlayer(sink, origin=origin, cancel=event)
 
     def enqueue(pcm, rate, channels):
         # Piper generates complete sentence chunks; cap is enforced in
         # piper_engine. Max queued: 2 chunks, no unbounded audio retention.
+        nonlocal next_chunk_index
+        produced_at = time.monotonic() - origin
+        # Own an immutable snapshot before Piper resumes its generator.
+        # A provider may yield a view into a reused mutable buffer.
+        owned_pcm = bytes(pcm)
+        next_chunk_index += 1
+        item = (owned_pcm, rate, channels, next_chunk_index, produced_at)
         while not event.is_set():
             try:
-                q.put((pcm, rate, channels), timeout=0.1)
+                q.put(item, timeout=0.1)
                 return
             except Full:
                 pass
@@ -227,8 +236,24 @@ def speak(profile: dict, text: str, sink: str, *, fallback, cancel=None) -> dict
                 continue
             if item is _END:
                 break
-            pcm, rate, channels = item
+            pcm, rate, channels, index, produced_at = item
+            write_started_at = time.monotonic() - origin
+            before_bytes = player.bytes_written
             player.write(pcm, rate, channels)
+            written_at = time.monotonic() - origin
+            written_bytes = player.bytes_written - before_bytes
+            if written_bytes != len(pcm):
+                raise ProgressivePlaybackError("PCM: incomplete chunk write")
+            chunk_trace.append({
+                "chunk": index,
+                "pcm_bytes": len(pcm),
+                "written_bytes": written_bytes,
+                "pcm_seconds": round(len(pcm) / (rate * channels * 2), 4),
+                "produced_seconds": round(produced_at, 4),
+                "write_started_seconds": round(write_started_at, 4),
+                "write_completed_seconds": round(written_at, 4),
+                "queue_wait_seconds": round(write_started_at - produced_at, 4),
+            })
 
         producer.join(timeout=PRODUCER_STOP_WAIT_SECONDS)
         if producer.is_alive():
@@ -237,6 +262,9 @@ def speak(profile: dict, text: str, sink: str, *, fallback, cancel=None) -> dict
             raise errors[0]
         if not stats:
             raise ProgressivePlaybackError("Nessuna metrica di sintesi PCM")
+        if (len(chunk_trace) != stats["chunk_count"] or
+                player.bytes_written != stats["pcm_bytes"]):
+            raise ProgressivePlaybackError("PCM: producer/player counters disagree")
         # Production can finish before the consumer drains its queue.
         synthesized_at = producer_done[0]
         playback_ended_at = player.finish()
@@ -250,6 +278,8 @@ def speak(profile: dict, text: str, sink: str, *, fallback, cancel=None) -> dict
             "synthesis_seconds": round(synthesized_at, 4),
             "playback_seconds": round(playback_ended_at - player.process_start_seconds, 4),
             "total_seconds": round(playback_ended_at, 4),
+            "bytes_written": player.bytes_written,
+            "chunk_trace": chunk_trace,
             "audio_observed_on_bose": False,
         }
     except BaseException as exc:
