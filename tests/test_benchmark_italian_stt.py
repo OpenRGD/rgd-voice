@@ -75,9 +75,10 @@ class MetricsTests(unittest.TestCase):
 
 class CaptureTests(unittest.TestCase):
     def test_source_selection_never_falls_back_to_unrelated_device(self):
-        match = bench.core.BIND_SOURCE_MATCH + "example"
+        match = "test-mic"
         with patch.object(bench.core, "endpoints", return_value=["other", match]):
-            self.assertEqual(bench.selected_source(None), match)
+            with self.assertRaises(ValueError):
+                bench.selected_source(None)
             self.assertEqual(bench.selected_source("other"), "other")
             with self.assertRaises(ValueError):
                 bench.selected_source("missing")

@@ -1,7 +1,7 @@
 """Eleven v4 Turbo Text-to-Dialogue WebSocket preview.
 
 V0.3.1 collects full MP3 on backend and converts to WAV for existing audio player.
-Does NOT yet progressively stream playback on Bose; first-chunk latency reported.
+Does NOT yet progressively stream playback on the selected output; first-chunk latency reported.
 """
 from __future__ import annotations
 

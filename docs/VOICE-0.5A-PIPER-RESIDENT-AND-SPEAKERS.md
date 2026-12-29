@@ -1,5 +1,7 @@
 # VOICE-0.5A — Resident Piper, benchmark and speaker research
 
+> **Historical evidence / previous-source runbook.** These steps describe the original pilot and its exact historical revision; do not execute them against the host-neutral candidate. Use [VOICE-UNIVERSAL-01A](VOICE-UNIVERSAL-01A.md) for current configuration, explicit endpoints and migration. No pilot-specific values are product defaults.
+
 Status: CANDIDATE / Paky-01 CPU and physical acceptance pending. Stacked on Voice PR #2, no changes to PERIPH, Cognition, Visual Feedback or Canonical RGD.
 
 ## Evidence and objective

@@ -43,6 +43,7 @@ class VisualWireTests(TestCase):
             path = Path(temp) / 'test.sock'
             srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             srv.bind(str(path))
+            path.chmod(0o600)
             srv.listen(1)
             received = []
 
@@ -67,6 +68,7 @@ class VisualWireTests(TestCase):
             path = Path(temp) / 'visual.sock'
             srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             srv.bind(str(path))
+            path.chmod(0o600)
             srv.listen(4)
             received = []
 

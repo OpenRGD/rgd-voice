@@ -29,5 +29,6 @@ jobs:
       - name: Syntax and scope
         run: |
           python -m compileall -q rgd_voice_lab
+          node --check rgd_voice_lab/static/app.js
           python -m json.tool contracts/voice-lifecycle.v0.1.schema.json > /dev/null
           python -m json.tool module.candidate.json > /dev/null

@@ -97,7 +97,7 @@ class ProfileTests(unittest.TestCase):
         # is installed on this CI host. Mock only the dependency probe.
         with patch.object(core,'availability',return_value='ready'), \
                 patch('rgd_voice_lab.voice_controls.shutil.which', return_value='/test/ffmpeg'):
-            p=voice_profile.save({'robot_instance_id':'paky-01', 'model_id':'piper:it_IT-serena-high',
+            p=voice_profile.save({'robot_instance_id':'local-host', 'model_id':'piper:it_IT-serena-high',
                                   'voice_id':'it_IT-serena-high','controls':{'speed':1.1}})
             self.assertEqual(voice_profile.read()['voice_id'],'it_IT-serena-high')
         self.assertEqual(p['scope'],'audio_output_only')
@@ -107,7 +107,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_reject_wrong_instance_and_voice(self):
         with self.assertRaises(ValueError):
-            voice_profile.save({'robot_instance_id':'paky-02','model_id':'piper:it_IT-serena-high',
+            voice_profile.save({'robot_instance_id':'other-instance','model_id':'piper:it_IT-serena-high',
                                 'voice_id':'it_IT-serena-high'})
         with self.assertRaises(ValueError):
             voice_profile.save({'model_id':'piper:it_IT-serena-high', 'voice_id':'voice_fake'})
@@ -116,7 +116,7 @@ class ProfileTests(unittest.TestCase):
         with patch.object(core,'availability',return_value='ready'):
             voice_profile.save({'model_id':'piper:it_IT-serena-medium','voice_id':'it_IT-serena-medium'})
         with patch.object(core,'synthesize') as synth:
-            result=say.main(['--text','Ciao Paky','--dry-run'])
+            result=say.main(['--text','Ciao robot','--dry-run'])
         self.assertEqual(result,0)
         synth.assert_not_called()
 
@@ -180,12 +180,12 @@ class ProfileHttpTests(unittest.TestCase):
 
     def test_profile_round_trip_via_http(self):
         import urllib.request
-        obj={'robot_instance_id':'paky-01','model_id':'piper:it_IT-serena-medium','voice_id':'it_IT-serena-medium',
+        obj={'robot_instance_id':'local-host','model_id':'piper:it_IT-serena-medium','voice_id':'it_IT-serena-medium',
              'controls':{'speed':1.0,'pitch_semitones':0},'confirm':True}
         with patch.object(core,'availability',return_value='ready'):
             with self.post(obj,setup=True) as response:
                 record=json.load(response)['profile']
-        self.assertEqual(record['robot_instance_id'],'paky-01')
+        self.assertEqual(record['robot_instance_id'],'local-host')
         with urllib.request.urlopen(self.base+'/api/voice-default',timeout=5) as response:
             stored=json.load(response)['profile']
         self.assertEqual(stored['controls']['speed'],1.0)

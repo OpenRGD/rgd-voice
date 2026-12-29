@@ -1,5 +1,7 @@
 # VOICE-0.5A.1 — Progressive Piper PCM / controlled canary
 
+> **Historical evidence / previous-source runbook.** These steps describe the original pilot and its exact historical revision; do not execute them against the host-neutral candidate. Use [VOICE-UNIVERSAL-01A](VOICE-UNIVERSAL-01A.md) for current configuration, explicit endpoints and migration. No pilot-specific values are product defaults.
+
 **Status: OPERATOR-VALIDATED OPT-IN CANDIDATE, APPROVED FOR SOURCE CONSOLIDATION (29 November 2026); NOT INSTALLED OR ENABLED BY THIS PR.** Runtime code validated at `9366456064a8d38066cf10c07caa6a9d33dc73a1`. The existing half-duplex full-WAV + paplay workflow is unchanged unless the operator explicitly passes `--progressive` to the VAD test script. This is not a production release or a claim of measured acoustic latency.
 
 ## What streaming means here

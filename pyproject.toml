@@ -13,7 +13,7 @@ dependencies = []
 [project.optional-dependencies]
 turbo = ["websockets>=13,<17"]
 # Local Piper and Whisper dependencies are intentionally not auto-installed:
-# existing Paky-01 virtualenv already contains their verified versions.
+# install reviewed provider dependencies in a dedicated local environment.
 
 [project.scripts]
 rgd-voice-lab = "rgd_voice_lab.server:main"

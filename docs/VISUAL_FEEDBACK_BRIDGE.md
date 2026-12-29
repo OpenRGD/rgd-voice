@@ -18,13 +18,13 @@ This integration sends optional **explicit audio lifecycle events** to Visual Fe
 
 The `paplay` process-start callback is the best available start evidence in this v0.3.1 laboratory; it does **not** independently measure audible PCM from the physical Bose speaker. `accepted` from Visual also does not prove light emission. These are local UI status reports, not Chronons.
 
-**Important UX distinction:** Voice Studio has both native HTML `<audio>` controls and a **"▶ Bose" / "▶ Ascolta sulla Bose"** button. This first integration follows only *server-side* `/api/play` / `core.playback` and the `rgd-voice-say --play` CLI. Browser HTML audio playback has a different lifecycle and is not instrumented here; do not claim an LED reaction for it.
+**Important UX distinction:** Voice Studio has both native HTML `<audio>` controls and a **"▶ Uscita selezionata"** button. This first integration follows only *server-side* `/api/play` / `core.playback` and the `rgd-voice-say --play` CLI. Browser HTML audio playback has a different lifecycle and is not instrumented here; do not claim an LED reaction for it.
 
-The **VOICE-0.4D candidate** also instruments the existing local VAD used by `paky01_vad_studio_v01.py` without changing its legacy 0.1D capture algorithm. The adapter `rgd_voice_lab.vad_lifecycle` observes the first real nonempty PCM frame returned from its `parec` reader (not a UI click), then emits `inference.started` only when a valid phrase reaches real Whisper STT. The thinking state is retained through TTS generation until `core.playback` starts. The strictly scoped single-foreground-call observer on the legacy `read_exact` binding is transitional, NOT PERIPH-managed hardware. With `RGD_VOICE_VISUAL_FEEDBACK` unset the original capture behavior remains unchanged.
+The **VOICE-0.4D candidate** also instruments the existing local VAD used by `rgd_voice_lab.legacy_vad_studio` (explicit external VAD file) without changing its legacy 0.1D capture algorithm. The adapter `rgd_voice_lab.vad_lifecycle` observes the first real nonempty PCM frame returned from its `parec` reader (not a UI click), then emits `inference.started` only when a valid phrase reaches real Whisper STT. The thinking state is retained through TTS generation until `core.playback` starts. The strictly scoped single-foreground-call observer on the legacy `read_exact` binding is transitional, NOT PERIPH-managed hardware. With `RGD_VOICE_VISUAL_FEEDBACK` unset the original capture behavior remains unchanged.
 
 See [VOICE-0.4D canary instructions](VOICE-0.4D-REAL-LIFECYCLE-CANARY.md). Native HTML browser playback is separately addressed in stacked [Voice PR #4](https://github.com/OpenRGD/rgd-voice/pull/4), and must be reviewed and tested separately. Do not run concurrent browser/VAD event producers with the current single-producer Visual v0.3 candidate.
 
-## Enabling it (later, on Paky-01)
+## Enabling it on the configured host
 
 The feature is **OFF by default**. Launching Voice Studio as usual, without the flag, leaves audio behavior unaffected:
 
@@ -32,15 +32,16 @@ The feature is **OFF by default**. Launching Voice Studio as usual, without the 
 rgd-voice-lab
 ```
 
-After Visual Feedback PR #2 is merged and the running Visual daemon is explicitly updated to support `voice_event`, and after this Voice PR is reviewed/merged and its code is checked out on Paky-01:
+After Visual Feedback PR #2 is merged and the running Visual daemon is explicitly updated to support `voice_event`, and after this Voice PR is reviewed/merged and its code is checked out on the host:
 
 ```bash
 # In the same terminal where the intended official Voice Studio checkout is launched:
-export RGD_VOICE_VISUAL_FEEDBACK=1
+read -r -p "Reviewed private Visual socket absolute path: " RGD_VOICE_VISUAL_SOCKET
+export RGD_VOICE_VISUAL_SOCKET RGD_VOICE_VISUAL_FEEDBACK=1
 rgd-voice-lab
 ```
 
-Or use the Voice repository's installed Python environment for `python -m rgd_voice_lab.server`. Never set credentials, default-voice profile contents or arbitrary endpoints in this flag. Stop the old localhost Voice Lab first so that two instances do not compete for port 8765.
+Or use the Voice repository's installed Python environment for `python -m rgd_voice_lab.server`. The socket must be explicitly configured, be a direct child of the user's runtime directory and be a private same-UID Unix socket. Missing or invalid configuration disables delivery; no default robot socket. No credentials in this transport. Stop the old localhost Voice Lab first so that two instances do not compete for port 8765.
 
 Set `RGD_VOICE_VISUAL_FEEDBACK=0`, then restart the **Voice process only**, to roll back the optional events. The LED service is independent.
 
@@ -59,7 +60,7 @@ Set `RGD_VOICE_VISUAL_FEEDBACK=0`, then restart the **Voice process only**, to r
 1. Run `python3 -m unittest discover -s tests -v` and check the new Visual bridge regressions.
 2. With feature OFF, test native Voice Studio mic, transcription, Bose output and `rgd-voice-say` against the baseline v0.3.1 without cloud charges.
 3. Confirm updated Visual daemon `paky-led status` and `voice_event` support.
-4. With feature ON, use **▶ Bose** playback; expect speaking during `paplay`, idle when it finishes.
+4. With feature ON, use **▶ Uscita selezionata** playback; expect speaking during `paplay`, idle when it finishes.
 5. Simulate Visual daemon disconnection; Voice must still finish playback normally.
 6. Check 2-30 sec recording: blue during actual `parecord` process; purple during STT; no speaker claim from a generated TTS WAV alone.
 7. Do not merge as a production Voice Agent or registry-installable module until the full host lifecycle/permission contract has been reviewed.

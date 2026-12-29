@@ -1,8 +1,9 @@
-"""Operator-selected output profile for Paky-01. Not RGD self, life or relationship kernel."""
+"""Operator-selected local output profile. Scope is not authenticated RGD identity."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,11 +11,16 @@ from pathlib import Path
 from . import core, voice_controls
 
 _LOCK = threading.Lock()
-PROFILE_ID = 'paky-01'
+def profile_id():
+    """Host-selected local scope; never accept an arbitrary path or request identity."""
+    value = os.environ.get('RGD_VOICE_INSTANCE_ID', 'local-host')
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', value):
+        raise ValueError('RGD_VOICE_INSTANCE_ID non valido')
+    return value
 
 
 def path():
-    return core.APP_HOME / 'profiles' / f'{PROFILE_ID}-voice-output.json'
+    return core.APP_HOME / 'profiles' / f'{profile_id()}-voice-output.json'
 
 
 def validate(model_id, voice_id, controls):
@@ -45,7 +51,7 @@ def read():
     if not target.is_file():
         return None
     data = json.loads(target.read_text(encoding='utf-8'))
-    if data.get('schema') != 'org.openrgd.voice.output-profile.v0.1' or data.get('robot_instance_id') != PROFILE_ID:
+    if data.get('schema') != 'org.openrgd.voice.output-profile.v0.1' or data.get('robot_instance_id') != profile_id():
         raise ValueError('Profilo voce sconosciuto o appartenente a un altro robot')
     # An obsolete model or invalid option must not be accepted silently.
     validate(data.get('model_id'), data.get('voice_id'), data.get('controls'))
@@ -58,11 +64,11 @@ def save(data):
     model, opts = validate(data.get('model_id'), data.get('voice_id'), data.get('controls'))
     if core.availability(model) != 'ready':
         raise ValueError('Modello non pronto: installa o configura il provider prima di salvarlo')
-    if data.get('robot_instance_id') not in (None, PROFILE_ID):
-        raise ValueError('Questo laboratorio supporta esclusivamente Paky-01')
+    if data.get('robot_instance_id') not in (None, profile_id()):
+        raise ValueError('Profilo richiesto diverso dal contesto locale configurato')
     record = {
         'schema': 'org.openrgd.voice.output-profile.v0.1',
-        'robot_instance_id': PROFILE_ID,
+        'robot_instance_id': profile_id(),
         'scope': 'audio_output_only',
         'configured_by': 'local_operator',
         'model_id': model['id'],

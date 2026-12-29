@@ -33,7 +33,7 @@
   <div class="workspace">
     <header class="topbar">
       <div class="crumb"><span>OPENRGD</span> <em>/</em> AUDIO SYSTEMS <em>/</em> <strong id="page-crumb">LABORATORIO</strong></div>
-      <div class="top-actions"><span class="host-badge"><i class="dot online"></i><span id="host-label">Paky-01 · minipc</span></span><span class="island">LOCAL-FIRST</span></div>
+      <div class="top-actions"><span class="host-badge"><i class="dot online"></i><span id="host-label">Host locale · verifica in corso</span></span><span class="island">LOCAL-FIRST</span></div>
     </header>
     <main>
       <section class="view shown" id="view-lab">
@@ -42,7 +42,7 @@
           <div>
             <h1>La voce è un'<span>interfaccia.</span></h1>
             <p>Un unico laboratorio per ascoltare, trascrivere, sintetizzare e confrontare motori vocali. Il Cognitive Runtime resta indipendente.</p>
-            <div class="hero-tags"><span>◎ BC-Master USB</span><span>♬ Bose A2DP</span><span>⌘ Ubuntu 22.04</span></div>
+            <div class="hero-tags"><span>◎ Ingresso selezionabile</span><span>♬ Uscita selezionabile</span><span>⌘ Audio host</span></div>
           </div>
           <div class="signal-orb" aria-hidden="true"><div class="orb-core">≋</div><span class="orb-ring one"></span><span class="orb-ring two"></span></div>
         </div>
@@ -58,7 +58,7 @@
             <label class="field-label" for="stt-model">MOTORE DI TRASCRIZIONE</label><select id="stt-model" class="select"><option>Caricamento…</option></select>
             <div class="record-panel">
               <div class="record-icon">◎</div>
-              <div><strong>Audio del mini-PC</strong><p id="mic-line">Sorgente in verifica…</p></div>
+              <div><strong>Audio del sistema host</strong><p id="mic-line">Sorgente in verifica…</p></div>
               <span class="record-duration">8 SEC</span>
             </div>
             <div class="action-row"><button class="btn primary" id="record-btn"><span class="pulse-icon">●</span> Registra 8 secondi</button><label class="btn ghost upload-btn">Importa WAV <input id="upload-input" type="file" accept=".wav,audio/wav" hidden></label></div>
@@ -110,15 +110,15 @@
                 </div>
               </div>
               <p class="studio-micro" id="studio-postfx-note">Velocità e pitch sono effetti applicati localmente al WAV (richiedono ffmpeg). Su Eleven v4 non sono controlli nativi.</p>
-              <div class="studio-profile-line"><div><div class="field-label">VOCE PREDEFINITA DEL ROBOT</div><div id="studio-default-status" class="studio-default-status">Nessun preset salvato per Paky-01.</div></div><button type="button" class="btn line" id="studio-save-default">✓ Imposta su Paky-01</button></div>
-              <div class="studio-micro">Il profilo è un binding audio di Paky-01, separato da identità RGD, Chronon e modello cognitivo. Non cambia le voci del tuo account ElevenLabs.</div>
+              <div class="studio-profile-line"><div><div class="field-label">VOCE PREDEFINITA DEL ROBOT</div><div id="studio-default-status" class="studio-default-status">Nessun preset salvato per questo contesto.</div></div><button type="button" class="btn line" id="studio-save-default">✓ Salva voce predefinita</button></div>
+              <div class="studio-micro">Il profilo è un contesto audio locale, non un’identità RGD verificata; separato da Chronon e modello cognitivo. Non cambia le voci del tuo account ElevenLabs.</div>
             </div>
             <div class="tts-hint">Le voci sono strumenti audio: non definiscono identità, RGD o memoria del robot.</div>
             <button id="tts-run" class="btn primary full">Genera la voce <span>→</span></button>
             <div class="output-card output-tts"><div class="output-label">ANTEPRIMA AUDIO <span id="tts-timing">—</span></div><div id="tts-output" class="muted">Genera un'anteprima per ascoltare e confrontare.</div></div>
           </section>
         </div>
-        <div class="section-caption"><span>PIPELINE I/O</span><div class="pipeline"><strong>MIC / WAV</strong><em>→</em><strong>STT PROVIDER</strong><em>→</em><strong>TESTO</strong><em>→</em><strong>TTS PROVIDER</strong><em>→</em><strong>BOSE / WAV</strong></div><span class="last">CONTRACT-READY · NO COGNITION</span></div>
+        <div class="section-caption"><span>PIPELINE I/O</span><div class="pipeline"><strong>MIC / WAV</strong><em>→</em><strong>STT PROVIDER</strong><em>→</em><strong>TESTO</strong><em>→</em><strong>TTS PROVIDER</strong><em>→</em><strong>SPEAKER / WAV</strong></div><span class="last">CONTRACT-READY · NO COGNITION</span></div>
       </section>
 
       <section class="view" id="view-models">
@@ -155,7 +155,7 @@
         <div class="page-heading"><h1>Benchmark <span>comparativo.</span></h1><p>Lo stesso audio, elaborato in sequenza da più modelli. Misuriamo il WER e la latenza, senza mescolare test STT e giudizi di comprensione.</p></div>
         <div class="benchmark-grid">
           <div class="panel"><div class="step">CONFIGURAZIONE</div><h2>Confronto STT</h2><p>Usa la registrazione selezionata in Laboratorio.</p><div id="benchmark-clip" class="reference-clip">Nessun WAV selezionato</div><label class="field-label">MODELLI DA CONFRONTARE</label><div id="bench-models" class="bench-options"></div><label for="benchmark-reference" class="field-label">TESTO ESATTO DI RIFERIMENTO</label><textarea id="benchmark-reference" class="textarea" placeholder="Trascrizione ideale per calcolare il WER…"></textarea><button class="btn primary full" id="benchmark-run">Confronta sullo stesso WAV <span>→</span></button></div>
-          <div class="panel result-panel"><div class="step">RISULTATI</div><h2>Precisione &amp; latenza</h2><p id="benchmark-status">In attesa di un test.</p><div class="benchmark-results" id="benchmark-results"><div class="empty-result">I risultati A/B appariranno qui. I dati di test restano sul mini-PC.</div></div></div>
+          <div class="panel result-panel"><div class="step">RISULTATI</div><h2>Precisione &amp; latenza</h2><p id="benchmark-status">In attesa di un test.</p><div class="benchmark-results" id="benchmark-results"><div class="empty-result">I risultati A/B appariranno qui. I dati di test restano sul sistema host.</div></div></div>
         </div>
         <div class="info-row"><span class="info-ico">ⓘ</span><p><strong>Privacy:</strong> inviare lo stesso WAV a un provider cloud richiede conferma esplicita. Le registrazioni vengono conservate localmente solo quando le crei o le importi.</p></div>
       </section>
@@ -194,13 +194,13 @@
       <section class="view" id="view-devices">
         <div class="eyebrow"><span class="eyebrow-line"></span>HARDWARE I/O / PULSEAUDIO</div>
         <div class="page-heading"><h1>Dispositivi <span>audio.</span></h1><p>Seleziona gli endpoint PulseAudio da usare per i test, senza cambiare le periferiche predefinite del sistema operativo.</p></div>
-        <div class="device-grid"><section class="panel"><div class="step">INPUT</div><h2>Microfono</h2><p>Sorgente di acquisizione PCM 16 kHz, mono.</p><label class="field-label" for="source-select">PULSEAUDIO SOURCE</label><select id="source-select" class="select"></select><div class="device-status" id="input-device-note">—</div></section><section class="panel"><div class="step purple">OUTPUT</div><h2>Speaker</h2><p>Riproduzione tramite PulseAudio, con selezione A2DP quando disponibile.</p><label class="field-label" for="sink-select">PULSEAUDIO SINK</label><select id="sink-select" class="select"></select><div class="device-status" id="output-device-note">—</div></section></div>
+        <div class="device-grid"><section class="panel"><div class="step">INPUT</div><h2>Microfono</h2><p>Sorgente di acquisizione PCM 16 kHz, mono.</p><label class="field-label" for="source-select">PULSEAUDIO SOURCE</label><select id="source-select" class="select"></select><div class="device-status" id="input-device-note">—</div></section><section class="panel"><div class="step purple">OUTPUT</div><h2>Speaker</h2><p>Riproduzione tramite il server audio host (PulseAudio o compatibile).</p><label class="field-label" for="sink-select">PULSEAUDIO SINK</label><select id="sink-select" class="select"></select><div class="device-status" id="output-device-note">—</div></section></div>
         <div class="device-buttons"><button id="save-devices" class="btn primary">Salva dispositivi per Voice Lab <span>→</span></button><button id="refresh-devices" class="btn ghost">Aggiorna rilevamento</button></div>
-        <div class="note-grid"><div class="note-card"><strong>01. Isolamento</strong><p>Le modifiche riguardano solo le preferenze della dashboard, non il routing di sistema e non BHL.</p></div><div class="note-card"><strong>02. Test in sicurezza</strong><p>I test riproducono file audio e registrano solo su azione esplicita. Nessun accesso CAN o motor.write.</p></div><div class="note-card"><strong>03. Provider cloud</strong><p>Le chiavi restano sul backend locale. Audio e testo raggiungono i provider cloud solo quando premi un pulsante di prova.</p></div></div>
+        <div class="note-grid"><div class="note-card"><strong>01. Isolamento</strong><p>Le modifiche riguardano solo le preferenze della dashboard, non il routing di sistema né il runtime del robot.</p></div><div class="note-card"><strong>02. Test in sicurezza</strong><p>I test riproducono file audio e registrano solo su azione esplicita. Nessun accesso CAN o motor.write.</p></div><div class="note-card"><strong>03. Provider cloud</strong><p>Le chiavi restano sul backend locale. Audio e testo raggiungono i provider cloud solo quando premi un pulsante di prova.</p></div></div>
       </section>
       <section class="view" id="view-setup">
         <div class="eyebrow"><span class="eyebrow-line"></span> SETUP / CREDENZIALI LOCALI</div>
-        <div class="page-heading"><h1>Provider &amp; <span>API keys.</span></h1><p>Inserisci le chiavi direttamente qui. Il backend le salva in un file <code>.env</code> sul mini-PC, con permessi 0600. Le chiavi non vengono mai inviate di nuovo al browser.</p></div>
+        <div class="page-heading"><h1>Provider &amp; <span>API keys.</span></h1><p>Inserisci le chiavi direttamente qui. Il backend le salva in un file <code>.env</code> sul sistema host, con permessi 0600. Le chiavi non vengono mai inviate di nuovo al browser.</p></div>
         <div class="setup-grid">
           <section class="panel credential-card" data-provider="elevenlabs">
             <div class="panel-title-row"><div><div class="step">01 / PROVIDER CLOUD</div><h2>ElevenLabs</h2><p>Voci, sintesi vocale e trascrizione Scribe.</p></div><span class="panel-glyph">♫</span></div>

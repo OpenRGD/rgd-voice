@@ -17,13 +17,16 @@ import time
 
 
 def socket_path() -> Path:
-    runtime = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
-    return Path(runtime) / 'paky01-visual-feedback.sock'
+    # CLI can be executed directly from a checkout without package installation.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from rgd_voice_lab.visual_feedback import socket_path as configured_socket
+    return configured_socket()
 
 
 def read_status(path: Path) -> dict:
     meta = path.lstat()
-    if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid():
+    if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
         raise RuntimeError('Visual socket missing or not owned by this user')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(.5)
@@ -83,7 +86,11 @@ def main() -> int:
     args = p.parse_args()
     if not 1 <= args.seconds <= 300 or not .05 <= args.interval <= 2:
         p.error('seconds 1..300, interval 0.05..2')
-    return monitor(args.seconds, args.interval, socket_path())
+    try:
+        path = socket_path()
+    except ValueError as exc:
+        p.error(str(exc))
+    return monitor(args.seconds, args.interval, path)
 
 
 if __name__ == '__main__':

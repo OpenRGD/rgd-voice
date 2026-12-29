@@ -154,9 +154,8 @@ def play_paced_fixture(fixture: dict, sink: str, gap_seconds: float) -> dict:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="A/B identical Piper PCM: paplay WAV versus pacat RAW")
     p.add_argument("--play", action="store_true",
-                   help="Actually play A and B to selected Bose A2DP sink; otherwise generate only")
-    p.add_argument("--sink", default=core.BIND_SINK_MATCH,
-                   help="Explicit enumerated PulseAudio sink; defaults to Paky-01 Bose A2DP")
+                   help="Actually play A and B to explicitly selected sink; otherwise generate only")
+    p.add_argument("--sink", help="Explicit enumerated PulseAudio sink; required with --play")
     p.add_argument("--paced-gap-ms", type=int, default=None,
                    help="Optional C test: same PCM chunks, pause 0–5000ms between writes")
     p.add_argument("--paced-only", action="store_true",
@@ -174,6 +173,8 @@ def main(argv=None) -> int:
         p.error("Il test raw richiede speed=1 e pitch=0 per usare identici campioni PCM")
 
     if a.play:
+        if not a.sink:
+            p.error('--play requires --sink')
         names = core.endpoints("sinks")
         if a.sink not in names:
             p.error(f"Uscita non disponibile: {a.sink}")
