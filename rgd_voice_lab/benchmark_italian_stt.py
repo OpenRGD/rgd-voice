@@ -136,14 +136,9 @@ def resolve_models(names: list[str]) -> tuple[dict[str, Path], list[str]]:
 
 def selected_source(explicit: str | None) -> str:
     sources = core.endpoints("sources")
-    if explicit:
-        if explicit not in sources:
-            raise ValueError("Sorgente audio esplicita non disponibile")
-        return explicit
-    matches = [s for s in sources if s.startswith(core.BIND_SOURCE_MATCH)]
-    if len(matches) != 1:
-        raise ValueError("BC-Master non identificato univocamente; usare --source con una sorgente esistente")
-    return matches[0]
+    if not explicit or explicit not in sources:
+        raise ValueError("Usare --source con una sorgente esistente; nessun fallback")
+    return explicit
 
 
 def ensure_no_capture() -> None:
@@ -273,7 +268,7 @@ def main(argv=None) -> int:
     mode.add_argument("--check", action="store_true", help="Solo disponibilità modelli locali (default)")
     mode.add_argument("--record", action="store_true", help="Consenso esplicito a registrare le otto frasi di prova")
     p.add_argument("--models", choices=("base", "small"), nargs="+", default=["base", "small"])
-    p.add_argument("--source", help="Sorgente PulseAudio esatta (default: BC-Master univoco)")
+    p.add_argument("--source", help="Sorgente PulseAudio esatta (obbligatoria con --record)")
     p.add_argument("--show-text", action="store_true", help="Mostra trascrizioni solo nel terminale locale")
     args = p.parse_args(argv)
     if len(args.models) != len(set(args.models)):
@@ -299,8 +294,7 @@ def main(argv=None) -> int:
         p.error("--record richiede un terminale interattivo")
     # Import only for the explicitly requested foreground capture. This helper
     # reuses the existing local legacy VAD; it must run from the repository.
-    from paky01_vad_studio_v01 import load_legacy_vad
-    legacy = load_legacy_vad()
+    from .legacy_vad_studio import load_legacy_vad
     mic = selected_source(args.source)
     ensure_no_capture()
     print("[CONSENSO] Otto frasi fisse, WAV temporanei locali, nessuna rete/TTS/RI. "
@@ -308,6 +302,7 @@ def main(argv=None) -> int:
     if input("Scrivi SI per iniziare: ").strip().upper() != "SI":
         print("[STOP] Registrazione non autorizzata.")
         return 0
+    legacy = load_legacy_vad()
     print(f"[HOST] load={os.getloadavg()} gain={CAPTURE_OPTIONS['input_gain']}x", flush=True)
     with tempfile.TemporaryDirectory(prefix="rgd_voice_it_stt_") as folder:
         cases = capture_cases(legacy, mic, Path(folder))

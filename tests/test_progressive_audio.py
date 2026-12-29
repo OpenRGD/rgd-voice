@@ -128,7 +128,7 @@ class ProgressiveTests(unittest.TestCase):
         self.assertTrue(0 <= out["first_pcm_seconds"] <= out["synthesis_done_seconds"])
         self.assertTrue(0 <= out["process_start_seconds"] <= out["first_write_seconds"])
         self.assertLessEqual(out["first_write_seconds"], out["playback_drain_seconds"])
-        self.assertFalse(out["audio_observed_on_bose"])
+        self.assertFalse(out["physical_audio_observed"])
         self.assertEqual(self.events, ["playback_started", "playback_stopped"])
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0][1:4], ["--playback", "--raw", "--format=s16le"])

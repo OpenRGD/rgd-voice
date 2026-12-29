@@ -1,7 +1,7 @@
 """VOICE-0.5A — repeatable, local Piper cold-vs-warm synthesis benchmark.
 
 Run: python -m rgd_voice_lab.benchmark_piper --repeat 5
-Uses the saved Paky-01 Piper profile by default (or --model).
+Uses the saved local Piper profile by default (or --model).
 Does NOT play audio, open microphones, call cloud providers, use BLE,
 record any user speech or retain synthesized WAVs.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 from . import core, piper_engine, voice_profile
 
 DEFAULT_TEXT = (
-    "Ciao. Sto verificando la velocità della voce locale di Paky zero uno. "
+    "Ciao. Sto verificando la velocità della voce locale di OpenRGD. "
     "La risposta deve essere chiara e naturale."
 )
 
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     if model_id is None:
         profile = voice_profile.read()
         if not profile or not profile.get('model_id', '').startswith('piper:'):
-            p.error('Salva una voce Piper locale su Paky-01 o passa --model piper:...')
+            p.error('Salva una voce Piper locale nel contesto locale o passa --model piper:...')
         model_id = profile['model_id']
     try:
         report = benchmark(model_id, args.text, args.repeat)

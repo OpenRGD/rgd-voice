@@ -2,7 +2,7 @@
 
 No pacat, no speakers, no mic, no cloud, no Visual BLE and no persistent WAVs.
 Models stay resident within the selected Python process. The actual first
-speaker sound on Bose A2DP is NOT measured here.
+speaker sound on the selected output is NOT measured here.
 """
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ import time
 from . import core, piper_engine, voice_profile
 
 TEXTS = {
-    "single": "Ciao, sto misurando una singola frase completa di Paky zero uno.",
+    "single": "Ciao, sto misurando una singola frase completa di OpenRGD.",
     "multi": (
-        "Ciao, sono Paky zero uno. Questa è una seconda frase di prova "
+        "Ciao, questa è una prova OpenRGD. Questa è una seconda frase di prova "
         "per misurare il tempo al primo blocco. E questa è la terza frase."
     ),
 }
@@ -89,7 +89,7 @@ def benchmark(model_id: str, scenario: str, repeat: int = 3) -> dict:
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="VOICE-0.5A.1 no-device Piper latency benchmark")
-    p.add_argument("--model", help="Model ID, default: saved Paky-01 Piper profile")
+    p.add_argument("--model", help="Model ID, default: saved local Piper profile")
     p.add_argument("--scenario", choices=("single", "multi", "both"), default="multi")
     p.add_argument("--repeat", type=int, default=3)
     p.add_argument("--json", action="store_true")

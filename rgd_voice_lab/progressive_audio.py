@@ -85,7 +85,7 @@ class RawPulsePlayer:
             if self.first_write_seconds is None:
                 self.first_write_seconds = time.monotonic() - self.origin
                 # This is first PCM written to pacat, not measured acoustic
-                # onset; Bose A2DP buffering adds an unknown latency.
+                # onset; audio output buffering adds an unknown latency.
                 visual_feedback.emit("playback_started")
 
     def finish(self) -> float:
@@ -280,7 +280,7 @@ def speak(profile: dict, text: str, sink: str, *, fallback, cancel=None) -> dict
             "total_seconds": round(playback_ended_at, 4),
             "bytes_written": player.bytes_written,
             "chunk_trace": chunk_trace,
-            "audio_observed_on_bose": False,
+            "physical_audio_observed": False,
         }
     except BaseException as exc:
         event.set()

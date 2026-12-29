@@ -1,7 +1,7 @@
 """Optional, best-effort Voice lifecycle -> Visual Feedback local IPC bridge.
 
 This is intentionally not a second BLE driver, an audio observer or a network API.
-Enable with RGD_VOICE_VISUAL_FEEDBACK=1 in the *Voice* process environment.
+Enable with RGD_VOICE_VISUAL_FEEDBACK=1 and an explicit RGD_VOICE_VISUAL_SOCKET.
 
 Only fixed, source-authored lifecycle names cross the socket. The worker is
 non-blocking to audio code, bounded, time-limited and drops stale events.
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import queue
 import socket
+import stat
 import threading
 import time
 import uuid
@@ -29,7 +30,6 @@ VOICE_TO_VISUAL = {
 
 # The receiving daemon must be Visual Feedback >= v0.3 candidate (PR #2).
 # Existing Visual v0.2 does not support the voice_event command.
-SOCKET_NAME = "paky01-visual-feedback.sock"
 MAX_PENDING = 12
 MAX_AGE_SECONDS = 1.5
 SOCKET_TIMEOUT_SECONDS = 0.25
@@ -37,7 +37,12 @@ SOCKET_TIMEOUT_SECONDS = 0.25
 
 def socket_path() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(runtime) / SOCKET_NAME
+    value = os.environ.get("RGD_VOICE_VISUAL_SOCKET", "")
+    # Explicit same-user runtime socket only; no machine-specific default.
+    path = Path(value)
+    if not value or not path.is_absolute() or path.parent != Path(runtime) or path.name in (".", ".."):
+        raise ValueError("RGD_VOICE_VISUAL_SOCKET must name a socket in the user runtime directory")
+    return path
 
 
 def packet(session_id: str, sequence: int, evidence_kind: str) -> dict:
@@ -98,7 +103,11 @@ class VisualRelay:
         raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(SOCKET_TIMEOUT_SECONDS)
-            conn.connect(str(socket_path()))
+            path = socket_path()
+            meta = path.lstat()
+            if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+                raise ValueError("Visual socket must be private and owned by this user")
+            conn.connect(str(path))
             conn.sendall(raw)
             # Read the ack so that the server can finish gracefully. This does
             # not prove the light changed; the reply may be a logical accept.
