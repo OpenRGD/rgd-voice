@@ -23,12 +23,8 @@ async function operation(label, fn) {
 }
 function model(id) { return state.models.find(m => m.id === id); }
 function shortDevice(name) {
-  if (!name) return 'NON DISPONIBILE';
-  if (name.includes('BC_Master')) return 'BC-Master 1610USB';
-  if (name.includes('bluez_sink.')) return 'Bose Bluetooth';
-  if (name.includes('C920')) return 'Logitech C920';
-  if (name.includes('CSCTEK')) return 'CSCTEK USB Audio';
-  return name.slice(0, 26);
+  if (!name) return 'NON SELEZIONATO';
+  return name;
 }
 function secureCloud(m, kind) {
   if (m.mode !== 'cloud') return true;
@@ -59,7 +55,7 @@ function setClip(result) {
   row.style.color = '#8ce8c9'; box.appendChild(row);
   const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'none'; audio.src = `/api/audio/${result.clip_id}`;
   box.appendChild(audio);
-  const button = document.createElement('button'); button.textContent = '▶ Riascolta sulla Bose';
+  const button = document.createElement('button'); button.textContent = '▶ Riascolta sull’uscita selezionata';
   button.onclick = () => playClip(result.clip_id);
   box.appendChild(button);
   const del = document.createElement('button'); del.textContent = 'Elimina';
@@ -76,13 +72,13 @@ async function playClip(clip) {
 }
 function refreshStats() {
   const d = state.devices || {sources: [],sinks: []};
-  const source = state.settings?.source || d.input_suggested;
-  const sink = state.settings?.sink || d.output_suggested;
-  $('kpi-input').textContent = shortDevice(source);
-  $('kpi-output').textContent = shortDevice(sink);
+  const source = state.settings?.source || '';
+  const sink = state.settings?.sink || '';
+  $('kpi-input').textContent = source && !d.sources.includes(source) ? 'NON DISPONIBILE' : shortDevice(source);
+  $('kpi-output').textContent = sink && !d.sinks.includes(sink) ? 'NON DISPONIBILE' : shortDevice(sink);
   $('kpi-local').textContent = state.models.filter(m => m.mode === 'local' && m.status === 'ready').length + ' / ' + state.models.filter(m => m.mode === 'local').length;
   $('kpi-latency').textContent = state.lastSTT == null ? '—' : state.lastSTT.toFixed(2) + ' s';
-  $('mic-line').textContent = shortDevice(source);
+  $('mic-line').textContent = source && !d.sources.includes(source) ? 'NON DISPONIBILE' : shortDevice(source);
   $('service-dot').className = `dot ${d.available ? 'online' : 'offline'}`;
   $('service-label').textContent = d.available ? 'PulseAudio operativo' : 'Audio non raggiungibile';
   $('input-device-note').textContent = d.sources.length ? `${d.sources.length} sorgenti di ingresso disponibili.` : 'Nessuna sorgente disponibile.';
@@ -90,10 +86,11 @@ function refreshStats() {
 }
 function renderDeviceSelects() {
   const d = state.devices || { sources: [], sinks: [] };
-  for (const [id, list, prefer] of [['source-select', d.sources, state.settings?.source || d.input_suggested],['sink-select',d.sinks,state.settings?.sink || d.output_suggested]]) {
+  for (const [id, list, prefer] of [['source-select', d.sources, state.settings?.source || ''],['sink-select',d.sinks,state.settings?.sink || '']]) {
     const sel = $(id); sel.replaceChildren();
-    list.forEach(v => {const opt=document.createElement('option'); opt.value=v; opt.textContent=`${shortDevice(v)}  ·  ${v}`; sel.appendChild(opt); });
-    if(list.includes(prefer)) sel.value = prefer;
+    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent=prefer && !list.includes(prefer) ? 'Dispositivo salvato non disponibile — seleziona' : 'Seleziona dispositivo';sel.appendChild(placeholder);
+    list.forEach(v => {const opt=document.createElement('option'); opt.value=v; opt.textContent=v; sel.appendChild(opt); });
+    sel.value = list.includes(prefer) ? prefer : '';
   }
 }
 function renderModels() {
@@ -187,11 +184,11 @@ function studioReadouts() {
 }
 function studioBadge() {
   const p=state.voiceProfile; const badge=$('studio-default-status');
-  if(!p) {badge.textContent='Nessun profilo salvato per Paky-01.';badge.classList.remove('is-default');return;}
+  if(!p) {badge.textContent='Nessun profilo vocale salvato per questo contesto.';badge.classList.remove('is-default');return;}
   const matching = p.model_id === $('tts-model').value && p.voice_id === $('tts-voice').value &&
     JSON.stringify(p.controls)===JSON.stringify(studioControls());
   badge.classList.toggle('is-default',matching);
-  badge.textContent=matching ? '● PROFILO ATTIVO · Paky-01 usa queste impostazioni nell’adapter Voice Studio.' :
+  badge.textContent=matching ? '● PROFILO LOCALE SALVATO · disponibile ai consumer Voice configurati nello stesso contesto.' :
     `Salvato: ${p.model_id} · ${p.voice_id} (le modifiche nel Lab non sono ancora salvate)`;
 }
 function syncStudio() {
@@ -220,7 +217,7 @@ function syncStudio() {
     'Voce locale o altro provider: velocità e pitch sono effetti sul WAV; nessun modello cognitivo o RGD viene modificato.';
   $('voice-studio-explain').textContent=description;
   $('studio-postfx-note').textContent=hasFFmpeg ? 'Velocità 0,80–1,20× e pitch ±3 semitoni: effetti FFmpeg locali, opzionali. Possono introdurre artefatti. Nessun cambio al modello originale.' :
-    'FFmpeg non rilevato: velocità e pitch disabilitati. Se vuoi usarli, installa ffmpeg su Ubuntu (indipendente da BHL).';
+    'FFmpeg non rilevato: velocità e pitch disabilitati. Se vuoi usarli, installa FFmpeg sul sistema host.';
   studioReadouts();
 }
 async function saveVoiceDefault() {
@@ -229,14 +226,14 @@ async function saveVoiceDefault() {
     toast('Seleziona un modello pronto e una voce disponibile prima di salvare.',true);return;
   }
   const controls=studioControls();
-  if(!confirm(`PREDEFINITA PAKY-01\n\nModello: ${m.name}\nVoce: ${$('tts-voice').selectedOptions[0]?.textContent || voice}\n\nSalviamo un profilo I/O locale. Non modificherà i modelli ElevenLabs, l’identità RGD o i motori del robot. Continuare?`))return;
+  if(!confirm(`VOCE PREDEFINITA LOCALE\n\nModello: ${m.name}\nVoce: ${$('tts-voice').selectedOptions[0]?.textContent || voice}\n\nSalviamo un profilo I/O locale. Non modificherà i modelli ElevenLabs, l’identità RGD o i motori del robot. Continuare?`))return;
   await operation('Voce predefinita',async()=>{
     const result=await api('/api/voice-default',{
-      robot_instance_id:'paky-01',model_id:m.id,voice_id:voice,controls,confirm:true
+      robot_instance_id:state.health.robot_instance_id,model_id:m.id,voice_id:voice,controls,confirm:true
     },{setup:true});
     state.voiceProfile=result.profile;
     studioBadge();
-    toast('Voce predefinita di Paky-01 salvata nel profilo audio locale.');
+    toast('Voce predefinita salvata nel profilo audio locale.');
   });
 }
 async function refreshVoices(preferredVoice='') {
@@ -263,7 +260,7 @@ function voiceSearchParams(more = false) {
 function voiceLanguageTag(voice) { return (voice.language || 'Multilingua').replace('_','-'); }
 function sampleFor(voice) {
   const lang = (voice.language || 'it').slice(0,2).toLowerCase();
-  return ({it:'Ciao, sono Paky zero uno. Questa voce è un test di OpenRGD.',
+  return ({it:'Ciao, questa voce è un test di OpenRGD.',
     en:'Hello, this is a voice test for OpenRGD. How do I sound?',
     es:'Hola, esta es una prueba de voz para OpenRGD.',
     fr:'Bonjour, ceci est un essai vocal pour OpenRGD.',
@@ -294,9 +291,9 @@ async function previewVoice(v, holder) {
     const result=await api('/api/synthesize',{model_id:m.id,voice_id:v.id,text:sampleFor(v),confirm_cloud:m.mode==='cloud'});
     holder.replaceChildren();
     const player=document.createElement('audio');player.controls=true;player.preload='none';player.src=`/api/audio/${result.clip_id}`;
-    const bose=document.createElement('button');bose.className='mini-btn';bose.textContent='▶ Bose';bose.onclick=()=>playClip(result.clip_id);
+    const outputButton=document.createElement('button');outputButton.className='mini-btn';outputButton.textContent='▶ Uscita selezionata';outputButton.onclick=()=>playClip(result.clip_id);
     const note=document.createElement('span');note.className='micro-note';note.textContent=`${result.seconds.toFixed(2)} s`;
-    holder.append(player,bose,note);
+    holder.append(player,outputButton,note);
     toast('Anteprima generata: ascolta il risultato.');
   });
 }
@@ -448,7 +445,7 @@ async function runTTS() {
     const holder=$('tts-output');holder.replaceChildren();
     const player=document.createElement('audio');player.controls=true;player.src=`/api/audio/${r.clip_id}`;player.preload='none';holder.appendChild(player);
     const p=document.createElement('div');
-    const play=document.createElement('button');play.className='btn ghost';play.textContent='▶ Ascolta sulla Bose';play.onclick=()=>playClip(r.clip_id);
+    const play=document.createElement('button');play.className='btn ghost';play.textContent='▶ Ascolta sull’uscita selezionata';play.onclick=()=>playClip(r.clip_id);
     const del=document.createElement('button');del.className='btn ghost';del.textContent='Elimina audio';del.onclick=()=>operation('Eliminazione',async()=>{await api('/api/delete',{clip_id:r.clip_id});holder.textContent='Audio eliminato.';});
     p.append(play,del);holder.appendChild(p);toast('Anteprima vocale pronta');
   });
@@ -590,11 +587,11 @@ async function boot(){
   try{
     const [health,devices,settings,models,voiceDefault]=await Promise.all([api('/api/health'),api('/api/devices'),api('/api/settings'),api('/api/models'),api('/api/voice-default')]);
     state.health=health;state.devices=devices;state.settings=settings;state.models=models.models;state.voiceProfile=voiceDefault.profile;
-    $('host-label').textContent=`Paky-01 · ${health.host}`;
+    $('host-label').textContent=`${health.robot_instance_id === 'local-host' ? 'Host locale' : 'Contesto ' + health.robot_instance_id} · ${health.host}`;
     selectOptions('stt-model',state.models.filter(m=>m.type==='stt'),settings.default_stt);
     selectOptions('tts-model',state.models.filter(m=>m.type==='tts'),state.voiceProfile?.model_id || settings.default_tts);
     refreshStats();renderModels();renderDeviceSelects();renderBenchModels();updateBenchClip();await refreshVoices(state.voiceProfile?.voice_id || '');
-    if(!devices.available)toast('PulseAudio non raggiungibile. Controlla che il server giri nella sessione utente del mini-PC.',true);
+    if(!devices.available)toast('PulseAudio non raggiungibile. Controlla che il server giri nella sessione utente dell’host.',true);
   } catch(e){ toast(`Backend non disponibile: ${e.message}`,true);$('service-label').textContent='Backend non disponibile'; }
 }
 

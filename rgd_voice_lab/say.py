@@ -1,4 +1,4 @@
-"""Use the operator-selected Voice Lab output profile from other Paky-01 audio apps.
+"""Use the operator-selected Voice Lab output profile from other local audio apps.
 
 Does not load an RGD, call cognitive providers or touch actuators.
 """
@@ -11,7 +11,7 @@ from . import core, voice_profile
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description='Paky-01 — speak using saved Voice Studio default')
+    p = argparse.ArgumentParser(description='Voice Lab — speak using saved Voice Studio default')
     p.add_argument('--text', required=True, help='Testo da pronunciare (1–650 caratteri)')
     p.add_argument('--play', action='store_true', help='Riproduci attraverso lo speaker selezionato')
     p.add_argument('--allow-cloud', action='store_true', help='Autorizza invio esplicito testo a ElevenLabs/OpenAI')
@@ -20,14 +20,14 @@ def main(argv=None):
     args = p.parse_args(argv)
     profile = voice_profile.read()
     if not profile:
-        p.error('Nessuna voce predefinita: apri Voice Studio e premi Salva per Paky-01')
+        p.error('Nessuna voce predefinita: apri Voice Studio e salva una voce per il contesto locale')
     model, _ = voice_profile.validate(profile['model_id'], profile['voice_id'], profile['controls'])
-    print(f'[VOICE PROFILE] robot=Paky-01 model={model["id"]} voice={profile["voice_id"]}')
+    print(f'[VOICE PROFILE] scope={voice_profile.profile_id()} model={model["id"]} voice={profile["voice_id"]}')
     if args.dry_run:
         return 0
     if model['mode'] == 'cloud' and not args.allow_cloud:
         p.error('Provider cloud: aggiungi --allow-cloud per autorizzare il testo verso il servizio esterno')
-    with tempfile.TemporaryDirectory(prefix='paky01_voice_studio_') as td:
+    with tempfile.TemporaryDirectory(prefix='rgd_voice_studio_') as td:
         output = Path(args.output).expanduser() if args.output else Path(td) / 'speech.wav'
         result = core.synthesize(model['id'], args.text, profile['voice_id'], output, controls=profile['controls'])
         print(f'[TTS] {result["seconds"]:.2f}s · {result["duration"]:.2f}s audio')

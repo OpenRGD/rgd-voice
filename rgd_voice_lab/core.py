@@ -27,16 +27,13 @@ from . import visual_feedback
 from . import piper_engine
 
 APP_HOME = Path(os.environ.get('RGD_VOICE_LAB_DATA', str(Path.home() / '.local/share/openrgd/voice-lab'))).expanduser()
-BIND_SOURCE_MATCH = 'alsa_input.usb-BC_Master_1610USB_'
-BIND_SINK_MATCH = 'bluez_sink.60_AB_D2_0D_E2_01.a2dp_sink'
-LEGACY_PIPER = Path.home() / 'openrgd/rgd-voice-paky01-smoke-v0.1/models/piper/it_IT-paola-medium.onnx'
 MAX_AUDIO = 10 * 1024 * 1024
-WORK_LOCK = threading.Lock()    # Avoid concurrent heavy CPU jobs on Paky-01.
+WORK_LOCK = threading.Lock()    # Avoid concurrent heavy CPU jobs on this host.
 MODEL_CACHE = {}
 
 CATALOG = [
-    dict(id='fw:base:5', name='Whisper Base · Beam 5', provider='faster-whisper', type='stt', mode='local', model='base', beam=5, note='FAST · Paky-01 benchmark: WER 13,7%, 1,47 s (3 frasi)'),
-    dict(id='fw:small:1', name='Whisper Small · Beam 1', provider='faster-whisper', type='stt', mode='local', model='small', beam=1, note='ACCURATE · Paky-01 benchmark: WER 7,8%, 4,17 s (3 frasi)'),
+    dict(id='fw:base:5', name='Whisper Base · Beam 5', provider='faster-whisper', type='stt', mode='local', model='base', beam=5, note='Modello locale compatto · beam 5'),
+    dict(id='fw:small:1', name='Whisper Small · Beam 1', provider='faster-whisper', type='stt', mode='local', model='small', beam=1, note='Modello locale più grande · beam 1'),
     dict(id='fw:tiny:5', name='Whisper Tiny · Beam 5', provider='faster-whisper', type='stt', mode='local', model='tiny', beam=5, note='Ultra-light · da misurare'),
     dict(id='el:scribe_v2', name='Scribe v2', provider='ElevenLabs', type='stt', mode='cloud', model='scribe_v2', env='ELEVENLABS_API_KEY', note='Trascrizione cloud · lingua italiana'),
     dict(id='oa:gpt-transcribe', name='OpenAI · GPT Transcribe', provider='OpenAI', type='stt', mode='cloud', model='gpt-transcribe', env='OPENAI_API_KEY', note='Modello STT raccomandato per file audio'),
@@ -97,20 +94,19 @@ def endpoints(kind):
 
 def select_endpoint(kind, preferred=''):
     available = endpoints(kind)
-    if preferred:
-        if preferred not in available:
-            raise RuntimeError('Il dispositivo selezionato non è disponibile. Apri Dispositivi.')
-        return preferred
-    token = BIND_SOURCE_MATCH if kind == 'sources' else BIND_SINK_MATCH
-    return next((s for s in available if token in s), available[0] if available else '')
+    if not preferred:
+        raise RuntimeError('Seleziona esplicitamente un dispositivo in Dispositivi audio.')
+    if preferred not in available:
+        raise RuntimeError('Il dispositivo selezionato non è disponibile. Apri Dispositivi.')
+    return preferred
 
 
 def get_audio_state():
     try:
         src = endpoints('sources')
         sink = endpoints('sinks')
-        return {'sources': src, 'sinks': sink, 'input_suggested': select_endpoint('sources'),
-                'output_suggested': select_endpoint('sinks'), 'available': True}
+        return {'sources': src, 'sinks': sink, 'input_suggested': '',
+                'output_suggested': '', 'available': True}
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as ex:
         return {'sources': [], 'sinks': [], 'input_suggested': '', 'output_suggested': '',
                 'available': False, 'error': str(ex)}
@@ -120,7 +116,7 @@ def piper_path(name='it_IT-paola-medium'):
     if name not in PIPER_ALLOWED:
         raise ValueError('Modello Piper non consentito')
     candidates = [os.environ.get('PIPER_VOICE_PATH', '') if name == 'it_IT-paola-medium' else '',
-                  str(APP_HOME / 'models/piper' / (name + '.onnx')), str(LEGACY_PIPER) if name == 'it_IT-paola-medium' else '']
+                  str(APP_HOME / 'models/piper' / (name + '.onnx'))]
     for path in candidates:
         if path and Path(path).is_file() and Path(str(path) + '.json').is_file():
             return Path(path)
@@ -174,7 +170,7 @@ def install_model(model_id):
     if not m or m['mode'] != 'local':
         raise ValueError('Questo elemento non è installabile localmente')
     if availability(m) == 'missing_dependency':
-        raise RuntimeError('Dipendenza Python assente: avvia il server con la .venv del prototipo Voice')
+        raise RuntimeError('Dipendenza Python assente: avvia il server in un ambiente Voice con le dipendenze installate')
     if availability(m) == 'ready':
         return {'status': 'ready', 'message': 'Modello già installato'}
     if m['provider'] == 'Piper':

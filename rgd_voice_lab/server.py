@@ -184,7 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/health':
                 audio = core.get_audio_state()
                 models = core.catalog()
-                return self.reply(200, {'version': __version__, 'robot': 'Paky-01 · profilo host audio non identità RGD',
+                return self.reply(200, {'version': __version__, 'robot': 'Profilo audio locale · identità RGD non verificata',
+                                        'robot_instance_id': voice_profile.profile_id(),
                                         'host': socket.gethostname(), 'audio': audio['available'],
                                         'ready_local': sum(m['status'] == 'ready' for m in models if m['mode'] == 'local'),
                                         'connected_cloud': sum(m['status'] == 'ready' for m in models if m['mode'] == 'cloud'),
@@ -202,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/recent':
                 return self.reply(200, {'items': list(RECENT)})
             if path == '/api/voice-default':
-                return self.reply(200, {'profile': voice_profile.read(), 'robot_instance_id': 'paky-01'})
+                return self.reply(200, {'profile': voice_profile.read(), 'robot_instance_id': voice_profile.profile_id()})
             if path == '/api/credentials':
                 return self.reply(200, {'providers': secrets.status(),
                                         'checks': VERIFICATION_STATE.copy(),
@@ -388,6 +389,7 @@ def main():
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('La porta deve essere compresa fra 1024 e 65535')
+    voice_profile.profile_id()  # Validate configured scope before opening the listener.
     ensure_dirs()
     # Do not expose services without authentication beyond loopback.
     httpd = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
