@@ -46,22 +46,21 @@ justify a controlled BASE-IT gain comparison, not a causal acoustic conclusion.
   6x profile apply gain at different stages. VAD effectiveness is not measured
   in this wave.
 
-## Paky-01 operator runbook
+## Operator runbook (any qualified local audio host)
 
 Use the existing voice virtualenv. Stop other active audio capture/playback
 tests before starting; the read-only source-output guard is not a resource
 lease. No reinstall, no systemd changes. Keep the microphone at its new position
 and the distance, direction, room conditions and mixer constant.
 
-    PY="$HOME/openrgd/rgd-voice-paky01-smoke-v0.1/.venv/bin/python"
-    "$PY" -m rgd_voice_lab.benchmark_audio_gain --check
+    python -m rgd_voice_lab.benchmark_audio_gain --check
     pactl list short sources
 
 Select the exact already enumerated physical microphone, not a monitor source.
-The current known BC-Master example (instance-specific operator input only):
+Use the exact source from the current host:
 
-    SOURCE='alsa_input.usb-BC_Master_1610USB_BC_Master_1610USB_BC_Master_1610USB-00.mono-fallback'
-    RGD_VOICE_VISUAL_FEEDBACK=0 "$PY" -m rgd_voice_lab.benchmark_audio_gain --record --source "$SOURCE"
+    read -r -p "Exact source name: " SOURCE
+    RGD_VOICE_VISUAL_FEEDBACK=0 python -m rgd_voice_lab.benchmark_audio_gain --record --source "$SOURCE"
 
 The default report never prints transcript text. Optional --show-text displays
 the actual recognized text locally for the fixed corpus; review before sharing

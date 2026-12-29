@@ -1,5 +1,7 @@
 # VOICE-0.4D — Paky-01 VAD ↔ Visual Feedback: real event canary
 
+> **Historical evidence / previous-source runbook.** These steps describe the original pilot and its exact historical revision; do not execute them against the host-neutral candidate. Use [VOICE-UNIVERSAL-01A](VOICE-UNIVERSAL-01A.md) for current configuration, explicit endpoints and migration. No pilot-specific values are product defaults.
+
 Status: CODE CANDIDATE / NOT PHYSICALLY TESTED. No PERIPH, cognition, motor, CAN, Canonical RGD, secret or host unit changes.
 
 ## Complementary PRs

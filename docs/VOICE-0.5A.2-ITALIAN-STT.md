@@ -50,7 +50,7 @@ factor, per-case edit counts, signal duration, peak, RMS and near-clipping.
 Eight utterances from a single speaker are a pilot, not statistically
 representative of Italian recognition generally.
 
-## C. Run on Paky-01
+## C. Run on the operator's audio host
 
 Use the existing Voice virtualenv and an isolated checkout of this PR.
 Stop other microphone capture/foreground VAD tests first; do not stop or
@@ -58,14 +58,10 @@ reconfigure unrelated services or Bluetooth. The conservative PulseAudio
 source-output snapshot rejects an occupied capture session; it is NOT an
 OS-level lease or a PERIPH replacement. Keep one logical microphone owner.
 
-    REPO="$HOME/openrgd/repos/rgd-voice"
-    WT="$HOME/openrgd/worktrees/rgd-voice-italian05a2"
-    PY="$HOME/openrgd/rgd-voice-paky01-smoke-v0.1/.venv/bin/python"
-    git -C "$REPO" fetch origin
-    git -C "$REPO" worktree add --detach "$WT" origin/feat/voice-0.5a2-italian-stt-benchmark
-    cd "$WT"
-    "$PY" -m unittest discover -s tests -q
-    "$PY" -m rgd_voice_lab.benchmark_italian_stt --check
+From the reviewed checkout and active dedicated Python environment:
+
+    python -m unittest discover -s tests -q
+    python -m rgd_voice_lab.benchmark_italian_stt --check
 
 If the worktree already exists, inspect git status and its commit before
 updating; do not overwrite local changes. Preflight performs no capture
@@ -76,7 +72,15 @@ if needed, then rerun the check. To test Base only, explicitly add
 
 Once both models are READY:
 
-    RGD_VOICE_VISUAL_FEEDBACK=0 "$PY" -m rgd_voice_lab.benchmark_italian_stt --record
+    pactl list short sources
+    read -r -p "Exact source name: " SOURCE
+    read -r -p "Path to reviewed external VAD Python file: " VAD_FILE
+    RGD_VOICE_LEGACY_VAD_FILE="$VAD_FILE" RGD_VOICE_VISUAL_FEEDBACK=0 \
+      python -m rgd_voice_lab.benchmark_italian_stt --record --source "$SOURCE"
+
+The legacy VAD is explicitly selected local Python code, not automatically
+installed or discovered. It is not required for the fixed-window gain
+benchmark or the Voice Studio UI. See VOICE-UNIVERSAL-01A.
 
 This command asks the operator to type SI to authorize a finite session.
 Follow each prompt: press Enter to record, read exactly, then accept with Enter
@@ -94,7 +98,7 @@ without reviewing it. Do not speak personal or ambient conversation.
 
 1. Offline metrics, format validation, decoder parameters, local model
    preflight, no-device default and one-owner guard pass on Python 3.10/3.12.
-2. Operator completes the real BC-Master benchmark on all eight prompts.
+2. Operator completes the real microphone benchmark on all eight prompts.
    Compare BASE-AUTO/BASE-IT for language, FAST/normal for beam, Base/Small
    for model capacity. Do not select automatically on a single small corpus.
 3. Review any low-signal or near-clipped WAV and per-case errors. If indicated,

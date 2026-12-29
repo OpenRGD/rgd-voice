@@ -1,5 +1,7 @@
 # OpenRGD Voice Lab v0.3.1 — aggiornamento Ubuntu 22.04
 
+> **Historical evidence / previous-source runbook.** These steps describe the original pilot and its exact historical revision; do not execute them against the host-neutral candidate. Use [VOICE-UNIVERSAL-01A](docs/VOICE-UNIVERSAL-01A.md) for current configuration, explicit endpoints and migration. No pilot-specific values are product defaults.
+
 ## Installazione
 
 Non cambia il kernel o l'ambiente BHL. Stop al server Voice Lab precedente (`Ctrl+C`), poi:

@@ -1,5 +1,7 @@
 # Voice Studio ↔ Console / Visual Feedback — integration handoff v0.1
 
+> **Historical evidence / previous-source runbook.** These steps describe the original pilot and its exact historical revision; do not execute them against the host-neutral candidate. Use [VOICE-UNIVERSAL-01A](VOICE-UNIVERSAL-01A.md) for current configuration, explicit endpoints and migration. No pilot-specific values are product defaults.
+
 Date: 2026-10-25. **Design only; no Console/Registry install behavior enabled.**
 
 ## Verified upstream boundaries
