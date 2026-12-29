@@ -45,7 +45,7 @@ class RawPulsePlayer:
     def _start(self, rate: int, channels: int) -> None:
         exe = shutil.which("pacat")
         if not exe:
-            raise FileNotFoundError("pacat non disponibile sul mini-PC")
+            raise FileNotFoundError("pacat non disponibile sull’host")
         cmd = [exe, "--playback", "--raw", "--format=s16le",
                f"--rate={rate}", f"--channels={channels}", f"--device={self.sink}",
                "--client-name=OpenRGD-Voice-Progressive"]

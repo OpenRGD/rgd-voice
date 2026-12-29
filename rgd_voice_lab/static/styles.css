@@ -14,7 +14,7 @@
 /* 0.2.1 — Least-privilege API checks */
 .scope-status{white-space:pre-line;border:1px solid #335369;border-radius:9px;background:#101e2d;color:#a9cadd;font-size:11px;line-height:1.65;padding:12px 13px;margin:-12px 0 17px;overflow-wrap:anywhere}.scope-status.is-limited{border-color:#69573a;background:#262419;color:#f2d29a}
 
-/* v0.3.0 — voice expressiveness, effects and Paky-01 output binding */
+/* v0.3.0 — voice expressiveness, effects and local output binding */
 .voice-studio-card{margin:17px 0 20px;background:linear-gradient(160deg,#16253a,#111c2b);border:1px solid #35506a;border-radius:12px;padding:19px}
 .studio-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px}.studio-title-row h3{font-size:17px;margin:6px 0 0;color:#e5f2fa;letter-spacing:-.025em}
 .studio-explain{color:#a7bdce;font-size:11px;line-height:1.6;margin:13px 0 18px}

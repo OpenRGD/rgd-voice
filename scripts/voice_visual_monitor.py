@@ -26,7 +26,7 @@ def socket_path() -> Path:
 
 def read_status(path: Path) -> dict:
     meta = path.lstat()
-    if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid():
+    if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
         raise RuntimeError('Visual socket missing or not owned by this user')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(.5)

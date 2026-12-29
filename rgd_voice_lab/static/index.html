@@ -58,7 +58,7 @@
             <label class="field-label" for="stt-model">MOTORE DI TRASCRIZIONE</label><select id="stt-model" class="select"><option>Caricamento…</option></select>
             <div class="record-panel">
               <div class="record-icon">◎</div>
-              <div><strong>Audio del mini-PC</strong><p id="mic-line">Sorgente in verifica…</p></div>
+              <div><strong>Audio del sistema host</strong><p id="mic-line">Sorgente in verifica…</p></div>
               <span class="record-duration">8 SEC</span>
             </div>
             <div class="action-row"><button class="btn primary" id="record-btn"><span class="pulse-icon">●</span> Registra 8 secondi</button><label class="btn ghost upload-btn">Importa WAV <input id="upload-input" type="file" accept=".wav,audio/wav" hidden></label></div>
@@ -155,7 +155,7 @@
         <div class="page-heading"><h1>Benchmark <span>comparativo.</span></h1><p>Lo stesso audio, elaborato in sequenza da più modelli. Misuriamo il WER e la latenza, senza mescolare test STT e giudizi di comprensione.</p></div>
         <div class="benchmark-grid">
           <div class="panel"><div class="step">CONFIGURAZIONE</div><h2>Confronto STT</h2><p>Usa la registrazione selezionata in Laboratorio.</p><div id="benchmark-clip" class="reference-clip">Nessun WAV selezionato</div><label class="field-label">MODELLI DA CONFRONTARE</label><div id="bench-models" class="bench-options"></div><label for="benchmark-reference" class="field-label">TESTO ESATTO DI RIFERIMENTO</label><textarea id="benchmark-reference" class="textarea" placeholder="Trascrizione ideale per calcolare il WER…"></textarea><button class="btn primary full" id="benchmark-run">Confronta sullo stesso WAV <span>→</span></button></div>
-          <div class="panel result-panel"><div class="step">RISULTATI</div><h2>Precisione &amp; latenza</h2><p id="benchmark-status">In attesa di un test.</p><div class="benchmark-results" id="benchmark-results"><div class="empty-result">I risultati A/B appariranno qui. I dati di test restano sul mini-PC.</div></div></div>
+          <div class="panel result-panel"><div class="step">RISULTATI</div><h2>Precisione &amp; latenza</h2><p id="benchmark-status">In attesa di un test.</p><div class="benchmark-results" id="benchmark-results"><div class="empty-result">I risultati A/B appariranno qui. I dati di test restano sul sistema host.</div></div></div>
         </div>
         <div class="info-row"><span class="info-ico">ⓘ</span><p><strong>Privacy:</strong> inviare lo stesso WAV a un provider cloud richiede conferma esplicita. Le registrazioni vengono conservate localmente solo quando le crei o le importi.</p></div>
       </section>
@@ -200,7 +200,7 @@
       </section>
       <section class="view" id="view-setup">
         <div class="eyebrow"><span class="eyebrow-line"></span> SETUP / CREDENZIALI LOCALI</div>
-        <div class="page-heading"><h1>Provider &amp; <span>API keys.</span></h1><p>Inserisci le chiavi direttamente qui. Il backend le salva in un file <code>.env</code> sul mini-PC, con permessi 0600. Le chiavi non vengono mai inviate di nuovo al browser.</p></div>
+        <div class="page-heading"><h1>Provider &amp; <span>API keys.</span></h1><p>Inserisci le chiavi direttamente qui. Il backend le salva in un file <code>.env</code> sul sistema host, con permessi 0600. Le chiavi non vengono mai inviate di nuovo al browser.</p></div>
         <div class="setup-grid">
           <section class="panel credential-card" data-provider="elevenlabs">
             <div class="panel-title-row"><div><div class="step">01 / PROVIDER CLOUD</div><h2>ElevenLabs</h2><p>Voci, sintesi vocale e trascrizione Scribe.</p></div><span class="panel-glyph">♫</span></div>

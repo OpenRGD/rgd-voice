@@ -1,4 +1,4 @@
-"""VOICE-0.4D temporary observer for the commissioned Paky-01 legacy VAD.
+"""VOICE-0.4D temporary observer for the explicitly selected legacy VAD.
 
 The existing capture_phrase and 0.1D VAD algorithm remain unchanged.
 This *single-threaded foreground lab bridge* observes the first nonempty

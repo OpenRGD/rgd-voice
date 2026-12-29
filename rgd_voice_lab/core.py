@@ -450,7 +450,7 @@ def voice_library(provider, query='', language='', page=0, after=''):
     if provider == 'openai':
         voices = [{'id': x['id'], 'name': x['name'], 'model_id': 'oa:gpt-4o-mini-tts',
                    'language': 'multilingual', 'provider': 'OpenAI', 'status': 'ready' if secrets.get_secret('openai') else 'configure',
-                   'mode': 'cloud', 'note': 'Voce API, non richiede download sul mini-PC'}
+                   'mode': 'cloud', 'note': 'Voce API, non richiede download sull’host'}
                   for x in list_voices('OpenAI')]
         if query:
             voices = [v for v in voices if query.casefold() in v['name'].casefold()]

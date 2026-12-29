@@ -137,6 +137,7 @@ def emit(evidence_kind: str) -> bool:
     if os.environ.get("RGD_VOICE_VISUAL_FEEDBACK") != "1":
         return False
     try:
+        socket_path()  # No configured transport means no queued report.
         _RELAY.submit(evidence_kind)
     except (ValueError, RuntimeError, OSError):
         return False

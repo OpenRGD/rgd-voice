@@ -18,8 +18,8 @@ fi
 # Credential error must not be mistaken for a missing repository.
 gh auth status >/dev/null || { echo 'Autenticazione GitHub CLI non valida.'; exit 1; }
 python3 scripts/check_baseline.py
-PY="${HOME}/openrgd/rgd-voice-paky01-smoke-v0.1/.venv/bin/python"
-[ -x "$PY" ] || PY=python3
+PY="${RGD_VOICE_PYTHON:-python3}"
+command -v "$PY" >/dev/null || { echo "Python non disponibile" >&2; exit 1; }
 printf '== Running tests with %s ==\n' "$PY"
 "$PY" -m unittest discover -s tests -v
 python3 -m compileall -q rgd_voice_lab
