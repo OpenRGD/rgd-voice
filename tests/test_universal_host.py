@@ -52,7 +52,7 @@ class UniversalHostTests(unittest.TestCase):
     def test_default_and_invalid_scope(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(voice_profile.profile_id(), "local-host")
-        for value in ("", "../outside", "robot/name", "Robot-Upper", "x"*65"):
+        for value in ("", "../outside", "robot/name", "Robot-Upper", "x"*65):
             with patch.dict(os.environ, {"RGD_VOICE_INSTANCE_ID": value}):
                 with self.assertRaises(ValueError):
                     voice_profile.path()
