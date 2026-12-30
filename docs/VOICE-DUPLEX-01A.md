@@ -70,8 +70,14 @@ Read the consent prompt. Remain silent throughout both playback-only
 trials; no bystanders or other media. If only raw overlap is wanted, omit
 --compare-aec. A different already-installed Piper model can be explicitly
 selected via --model. No cloud calls, STT, microphone capture before SI,
-or external upload. One local sample generated once, exact same SHA256
-and WAV for both sequential trials. No Voice data/profile/model changes.
+or external upload. One local sample generated once, attenuated only if
+its PCM16 peak exceeds 50% full scale (~ -6 dBFS), keeping sample rate,
+length and the original synthesis file unchanged. Report the original
+peak/near-rail percentage, applied attenuation and playback SHA256.
+Both sequential trials use the same attenuated WAV. Attenuation provides
+headroom but cannot repair clipping already present in the generated
+waveform or guarantee the downstream monitor will not clip. No Voice
+data/profile/model or host mixer changes.
 
 --compare-aec expressly authorizes loading one temporary WebRTC module with
 unique names and exact master endpoints, then unloading the exact module.
@@ -112,6 +118,10 @@ reset the sound server or delete any other user's audio data.
   acoustic echo loss; independent capture windows are not sample-aligned,
   noise suppression/AGC can affect levels, and residual reduction alone
   could also mean unwanted speech suppression. No automatic AEC selection.
+  If the reference is below the RMS threshold, near clipping, or the
+  capture durations are incompatible, emit the complete trial metrics
+  and specific failure reason before HOLD. Do not waive the signal gate
+  or proceed to AEC from a failed raw reference.
 - Operator confirms hearing the same sample both times; no proof of actual
   acoustic onset/stop from process, PCM monitor or module status.
 - Stdout metrics only, no recorded audio or transcript retained/uploaded by

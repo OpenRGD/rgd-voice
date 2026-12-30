@@ -30,6 +30,7 @@ from . import core, piper_engine
 
 RATE = 16000
 MAX_SECONDS = 40
+SAMPLE_PEAK_LIMIT = 16384  # ~ -6 dBFS, attenuation only in the laboratory.
 TEXT = ("Questa è una prova di ascolto. Il sistema riproduce una frase "
         "mentre il microfono resta attivo. Stiamo misurando il ritorno "
         "acustico senza inviare dati a servizi esterni.")
@@ -354,6 +355,51 @@ def module_route(rows, field, module_id, target):
         and row.get("corked") is False for row in rows)
 
 
+def prepare_playback_sample(generated, output):
+    """Provide headroom before routing; preserve native rate and sample count.
+
+    Attenuation cannot reconstruct a sample already clipped by synthesis.
+    The original clipping statistics remain visible. Never change host mixer.
+    """
+    if not generated.is_file() or generated.stat().st_size > 4 * 1024 * 1024:
+        raise RuntimeError("Campione Piper assente o oltre il limite")
+    with wave.open(str(generated), "rb") as wav:
+        rate, frames = wav.getframerate(), wav.getnframes()
+        if (wav.getnchannels(), wav.getsampwidth(), wav.getcomptype()) != (1, 2, "NONE"):
+            raise RuntimeError("Campione Piper non PCM16 mono")
+        if not 8000 <= rate <= 48000 or not 4 * rate <= frames <= 20 * rate:
+            raise RuntimeError("Durata/frequenza campione non ammessa")
+        data = wav.readframes(frames)
+    if len(data) != 2 * frames:
+        raise RuntimeError("Campione Piper troncato")
+    samples = array("h")
+    samples.frombytes(data)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    peak = max(abs(x) for x in samples)
+    if not peak:
+        raise RuntimeError("Campione Piper senza segnale")
+    near_clip_pct = 100 * sum(abs(x) >= 32760 for x in samples) / frames
+    gain = min(1.0, SAMPLE_PEAK_LIMIT / peak)
+    scaled = array("h", (int(x * gain) for x in samples))
+    scaled_peak = max(abs(x) for x in scaled)
+    if sys.byteorder != "little":
+        scaled.byteswap()
+    with wave.open(str(output), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(scaled.tobytes())
+    return {
+        "seconds": frames / rate, "sample_rate": rate, "frames": frames,
+        "original_peak_pct": 100 * peak / 32768,
+        "original_near_clip_pct": near_clip_pct,
+        "playback_peak_pct": 100 * scaled_peak / 32768,
+        "attenuation_db": 20 * math.log10(gain),
+        "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+    }
+
+
 def pcm_stats(path):
     if not path.is_file() or path.stat().st_size > MAX_SECONDS * RATE * 2 + 65536:
         raise RuntimeError("WAV di cattura assente o oltre il limite")
@@ -413,6 +459,18 @@ def mixer_known(state):
                and bool(item.get("volume_values"))
                and all(type(value) is int for value in item["volume_values"].values())
                for item in state.values())
+
+
+def reference_issues(mic, ref):
+    """Return each failed signal gate; never hide a failed trial's metrics."""
+    issues = []
+    if min(mic["seconds"], ref["seconds"]) < 3 or abs(mic["seconds"] - ref["seconds"]) > 2:
+        issues.append("capture_windows_not_comparable")
+    if ref["rms_pct"] < .05:
+        issues.append("reference_below_rms_threshold")
+    if ref["near_clip_pct"] > 0:
+        issues.append("reference_near_clip")
+    return issues
 
 
 def trial(pulse, source, sink, master_source, master_sink, folder, sample,
@@ -498,10 +556,7 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
             x["index"] for x in (after_in, after_out, after_master_in, after_master_out, after_ref)):
         raise RuntimeError("Endpoint cambiato durante il test")
     mic, ref = pcm_stats(paths["mic"]), pcm_stats(paths["reference"])
-    if min(mic["seconds"], ref["seconds"]) < 3 or abs(mic["seconds"] - ref["seconds"]) > 2:
-        raise RuntimeError("Finestre catturate non confrontabili")
-    if ref["rms_pct"] < .05 or ref["near_clip_pct"] > 0:
-        raise RuntimeError("Riferimento digitale assente o saturo")
+    issues = reference_issues(mic, ref)
     mixer_after = mixer_snapshot(after_master_in, after_master_out)
     report = {"trial": label, "overlap_observations": overlap,
               "master_mixer_before": mixer_before, "master_mixer_after": mixer_after,
@@ -509,9 +564,12 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
               "aec_master_overlap_observations": master_overlap if module_id is not None else None,
               "aec_master_route_observed": master_overlap >= 2 if module_id is not None else None,
               "microphone": mic, "speaker_monitor": ref,
-              "window_mic_to_reference_db": relative_db(mic["rms_pct"], ref["rms_pct"]),
+              "reference_valid": not issues, "reference_issues": issues,
+              "window_mic_to_reference_db": None if issues else relative_db(mic["rms_pct"], ref["rms_pct"]),
               "acoustic_onset_verified": False, "aec_quality_verified": False}
     print("[TRIAL] " + json.dumps(report, sort_keys=True), flush=True)
+    if issues:
+        raise RuntimeError("Riferimento/finestre non qualificati: " + ", ".join(issues))
     return report
 
 
@@ -596,13 +654,10 @@ def main(argv=None):
     mixer_before = mixer_snapshot(original_in, original_out)
     with tempfile.TemporaryDirectory(prefix="rgd_voice_duplex_") as name:
         folder = Path(name)
-        sample = folder / "test.wav"
-        piper_engine.ENGINE.synthesize_wav(core.piper_path(model["model"]), TEXT, sample)
-        duration = core.audio_duration(sample)
-        if not 4 <= duration <= 20 or sample.stat().st_size > 4 * 1024 * 1024:
-            raise RuntimeError("Durata/dimensione campione non ammessa")
-        digest = hashlib.sha256(sample.read_bytes()).hexdigest()
-        print(f"[SAMPLE] seconds={duration} sha256={digest}", flush=True)
+        generated, sample = folder / "generated.wav", folder / "test.wav"
+        piper_engine.ENGINE.synthesize_wav(core.piper_path(model["model"]), TEXT, generated)
+        sample_report = prepare_playback_sample(generated, sample)
+        print("[SAMPLE] " + json.dumps(sample_report, sort_keys=True), flush=True)
         quiet(pulse, a.source, a.sink)
         raw = trial(pulse, a.source, a.sink, a.source, a.sink, folder, sample, label="RAW")
         if a.compare_aec:

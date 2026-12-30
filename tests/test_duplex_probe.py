@@ -270,6 +270,40 @@ class DuplexTests(unittest.TestCase):
         self.assertEqual(stats["halfsecond_windows"][1]["near_clip_pct"], 0)
         self.assertEqual(stats["seconds"], 2)
 
+    def test_playback_sample_has_headroom_without_resampling_or_boost(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw, output = Path(d) / "raw.wav", Path(d) / "play.wav"
+            rate = 22050
+            for value, expected_peak in ((b"\x00\x80", 50.0), (b"\x00\x20", 25.0)):
+                with wave.open(str(raw), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(rate)
+                    w.writeframes(value * rate * 4)
+                original = raw.read_bytes()
+                report = lab.prepare_playback_sample(raw, output)
+                self.assertEqual(raw.read_bytes(), original)
+                self.assertEqual(report["frames"], rate * 4)
+                self.assertEqual(report["sample_rate"], rate)
+                self.assertEqual(report["playback_peak_pct"], expected_peak)
+                self.assertLessEqual(report["attenuation_db"], 0)
+                self.assertEqual(report["sha256"], lab.hashlib.sha256(output.read_bytes()).hexdigest())
+                with wave.open(str(output), "rb") as w:
+                    self.assertEqual(w.getframerate(), rate)
+                    self.assertEqual(w.getnframes(), rate * 4)
+            self.assertEqual(report["attenuation_db"], 0)
+
+    def test_reference_gate_distinguishes_absence_and_clipping(self):
+        mic = {"seconds": 10}
+        ref = {"seconds": 10, "rms_pct": 15, "near_clip_pct": 0}
+        self.assertEqual(lab.reference_issues(mic, ref), [])
+        self.assertEqual(lab.reference_issues(mic, {**ref, "rms_pct": 0}),
+                         ["reference_below_rms_threshold"])
+        self.assertEqual(lab.reference_issues(mic, {**ref, "near_clip_pct": .001}),
+                         ["reference_near_clip"])
+        self.assertEqual(lab.reference_issues(mic, {**ref, "seconds": 1}),
+                         ["capture_windows_not_comparable"])
+
     def test_comparison_requires_route_levels_and_no_clipping(self):
         mixer = {"input": {"mute": False, "volume_values": {"mono": 1}},
                  "output": {"mute": False, "volume_values": {"mono": 2}}}
