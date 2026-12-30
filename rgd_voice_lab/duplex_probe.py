@@ -1,0 +1,442 @@
+"""Opt-in local acoustic duplex probe. Not the conversational runtime.
+
+Sequential raw/AEC trials use the same local Piper WAV. Each trial captures
+one selected input and the actual hardware-sink monitor while a real player
+runs. Never interpret a module name, monitor or process as acoustic proof.
+"""
+from __future__ import annotations
+
+import argparse
+from array import array
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import wave
+
+from . import core, piper_engine
+
+RATE = 16000
+MAX_SECONDS = 40
+TEXT = ("Questa è una prova di ascolto. Il sistema riproduce una frase "
+        "mentre il microfono resta attivo. Stiamo misurando il ritorno "
+        "acustico senza inviare dati a servizi esterni.")
+DEVICE_RE = re.compile(r"[A-Za-z0-9_.:-]{1,255}\Z")
+
+
+def endpoint_name(value):
+    if not isinstance(value, str) or not DEVICE_RE.fullmatch(value) or value.startswith("@"):
+        raise ValueError("Nome endpoint esplicito non valido")
+    return value
+
+
+class Pulse:
+    """Only the current local user's Pulse-compatible socket; no remote audio."""
+    def __init__(self):
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        path = runtime / "pulse" / "native"
+        meta = path.stat()
+        if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid():
+            raise RuntimeError("Socket audio locale non verificato")
+        for tool in ("pactl", "parecord", "paplay"):
+            if not shutil.which(tool):
+                raise RuntimeError(f"Strumento mancante: {tool}")
+        self.env = {**os.environ, "PULSE_SERVER": f"unix:{path}", "LC_ALL": "C"}
+
+    def command(self, *args, timeout=3):
+        result = subprocess.run(["pactl", *args], env=self.env, check=True,
+                                capture_output=True, text=True, timeout=timeout)
+        return result.stdout.strip()
+
+    def listing(self, kind):
+        if kind not in ("sources", "sinks", "source-outputs", "sink-inputs", "modules"):
+            raise ValueError("Inventario non ammesso")
+        result = json.loads(self.command("--format=json", "list", kind))
+        if not isinstance(result, list) or not all(isinstance(x, dict) for x in result):
+            raise RuntimeError("Inventario audio JSON non supportato")
+        return result
+
+    def defaults(self):
+        return (self.command("get-default-source"), self.command("get-default-sink"))
+
+    def spawn(self, argv):
+        return subprocess.Popen(argv, env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+
+
+def named(rows, name):
+    endpoint_name(name)
+    hits = [r for r in rows if r.get("name") == name]
+    if len(hits) != 1 or type(hits[0].get("index")) is not int:
+        raise RuntimeError(f"Endpoint assente o ambiguo: {name}")
+    return hits[0]
+
+
+def monitor_name(sink, sources):
+    """Use the server's actual sink->monitor relation, not a guessed suffix."""
+    value = sink.get("monitor_source_name", sink.get("monitor_source"))
+    if type(value) is int:
+        matches = [r for r in sources if r.get("index") == value]
+        if len(matches) != 1:
+            raise RuntimeError("Monitor dell'uscita non identificato")
+        value = matches[0].get("name")
+    if not isinstance(value, str):
+        raise RuntimeError("Relazione sink/monitor non disponibile")
+    return named(sources, value)["name"]
+
+
+def pair(pulse, source, sink):
+    sources, sinks = pulse.listing("sources"), pulse.listing("sinks")
+    inp, out = named(sources, source), named(sinks, sink)
+    monitors = {monitor_name(row, sources) for row in sinks}
+    if source in monitors or source.endswith(".monitor"):
+        raise ValueError("Il microfono non puo essere un monitor di uscita")
+    ref = named(sources, monitor_name(out, sources))
+    if inp.get("mute") is True or out.get("mute") is True:
+        raise RuntimeError("Ingresso o uscita in mute; nessuna modifica automatica")
+    return inp, out, ref
+
+
+def quiet(pulse):
+    if pulse.listing("source-outputs") or pulse.listing("sink-inputs"):
+        raise RuntimeError("Sono presenti stream audio: chiudi gli altri test/app prima della prova")
+
+
+def module_args(source, sink, token):
+    return {
+        "source_master": endpoint_name(source),
+        "sink_master": endpoint_name(sink),
+        "source_name": f"rgd_duplex_{token}_source",
+        "sink_name": f"rgd_duplex_{token}_sink",
+        "aec_method": "webrtc",
+    }
+
+
+def module_match(row, args):
+    if row.get("name") != "module-echo-cancel":
+        return False
+    try:
+        parts = shlex.split(row.get("argument") or "")
+        parsed = dict(part.split("=", 1) for part in parts if "=" in part)
+    except (ValueError, TypeError):
+        return False
+    return all(parsed.get(k) == v for k, v in args.items())
+
+
+def lookup_module(pulse, args):
+    found = [r for r in pulse.listing("modules") if module_match(r, args)]
+    if len(found) > 1:
+        raise RuntimeError("Modulo temporaneo ambiguo: non rimuovere moduli estranei")
+    if found:
+        if type(found[0].get("index")) is not int:
+            raise RuntimeError("ID del modulo temporaneo non verificato")
+        return found[0]["index"]
+    return None
+
+
+@contextmanager
+def temporary_aec(pulse, source, sink):
+    """Explicit lab mutation only. Never change OS defaults or unload by name."""
+    quiet(pulse)
+    defaults = pulse.defaults()
+    args = module_args(source, sink, uuid.uuid4().hex[:12])
+    # Names are unique; no adoption of an existing filter.
+    existing = pulse.listing("sources") + pulse.listing("sinks")
+    if any(row.get("name") in (args["source_name"], args["sink_name"]) for row in existing):
+        raise RuntimeError("Collisione endpoint temporanei")
+    loaded = None
+    print("[AEC CREATE] " + json.dumps(args, sort_keys=True), flush=True)
+    try:
+        returned = pulse.command("load-module", "module-echo-cancel",
+                                 *(f"{k}={v}" for k, v in args.items()), timeout=10)
+        if not returned.isdecimal():
+            raise RuntimeError("ID restituito dal server non valido")
+        loaded = int(returned)
+        if lookup_module(pulse, args) != loaded:
+            raise RuntimeError("Argomenti/identita del modulo non verificabili")
+        if pulse.defaults() != defaults:
+            raise RuntimeError("Il server ha cambiato i default audio: prova interrotta")
+        print(f"[AEC MODULE] id={loaded}", flush=True)
+        yield args["source_name"], args["sink_name"], loaded
+    finally:
+        # Even if the load command timed out after creation, recover ONLY
+        # an exact matching unique module, never a previously existing one.
+        match = lookup_module(pulse, args)
+        if match is not None:
+            if loaded is not None and match != loaded:
+                raise RuntimeError("Identita del modulo cambiata; pulizia manuale necessaria")
+            pulse.command("unload-module", str(match), timeout=10)
+        elif loaded is not None:
+            raise RuntimeError(f"Impossibile verificare il modulo {loaded} per la pulizia; controlla pactl list modules")
+        if lookup_module(pulse, args) is not None:
+            raise RuntimeError("Modulo temporaneo ancora presente")
+        names = {r.get("name") for r in pulse.listing("sources") + pulse.listing("sinks")}
+        if args["source_name"] in names or args["sink_name"] in names:
+            raise RuntimeError("Endpoint temporanei ancora presenti")
+        if pulse.defaults() != defaults:
+            raise RuntimeError("Default audio diversi dal preflight: ripristino manuale necessario")
+        print("[AEC CLEANUP] endpoint rimossi; default invariati", flush=True)
+
+
+def check_routes(rows, field, expected, module_id=None, master_index=None):
+    """Confirm real stream identity and server-selected endpoint.
+
+    Unknown streams fail closed. Only filter-owned streams on the declared
+    master are permitted. An unobservable native backend link stays HOLD.
+    """
+    seen = set()
+    for row in rows:
+        props = row.get("properties") or {}
+        name = props.get("application.name")
+        if name in expected:
+            proc, target = expected[name]
+            pid = props.get("application.process.id")
+            if pid is not None and str(pid) != str(proc.pid):
+                raise RuntimeError("Identita stream cambiata")
+            if name in seen or row.get(field) != target:
+                raise RuntimeError("Stream duplicato o instradato a un endpoint diverso")
+            if row.get("corked") is False:
+                seen.add(name)
+            else:
+                # A corked stream is not evidence of live overlap.
+                continue
+        elif (module_id is not None and row.get("owner_module") == module_id
+              and row.get(field) == master_index):
+            continue
+        else:
+            raise RuntimeError("Rilevato uno stream estraneo/non attribuibile: prova interrotta")
+    return seen
+
+
+def stop_process(proc, capture=False):
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGINT if capture else signal.SIGTERM)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+
+
+def pcm_stats(path):
+    if not path.is_file() or path.stat().st_size > MAX_SECONDS * RATE * 2 + 65536:
+        raise RuntimeError("WAV di cattura assente o oltre il limite")
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getcomptype()) != (RATE, 1, 2, "NONE"):
+            raise RuntimeError("Cattura non PCM16 mono 16 kHz")
+        n = wav.getnframes()
+        data = wav.readframes(n)
+    if not 0 < n <= MAX_SECONDS * RATE or len(data) != n * 2:
+        raise RuntimeError("Cattura vuota/troncata")
+    samples = array("h")
+    samples.frombytes(data)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    rms = math.sqrt(sum(x * x for x in samples) / n) / 32768
+    return {"seconds": n / RATE, "rms_pct": 100 * rms,
+            "peak_pct": 100 * max(abs(x) for x in samples) / 32768,
+            "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in samples) / n}
+
+
+def relative_db(mic, ref):
+    if mic <= 0 or ref <= 0:
+        return None
+    return 20 * math.log10(mic / ref)
+
+
+def trial(pulse, source, sink, master_source, master_sink, folder, sample,
+          *, label, module_id=None):
+    # The physical sink's monitor is the independent digital output reference,
+    # including for the virtual AEC sink. It is not a microphone.
+    inp, out, _ = pair(pulse, source, sink)
+    master_in, master_out, reference = pair(pulse, master_source, master_sink)
+    token = "rgd-duplex-" + uuid.uuid4().hex[:12]
+    jobs = []
+    cap = {}
+    paths = {}
+    playback = {}
+    overlap = 0
+
+    def snapshot():
+        inputs = check_routes(pulse.listing("source-outputs"), "source", cap,
+                              module_id, master_in["index"])
+        outputs = check_routes(pulse.listing("sink-inputs"), "sink", playback,
+                               module_id, master_out["index"])
+        return inputs, outputs
+
+    try:
+        snapshot()  # No unrelated input/output before any capture.
+        for role, endpoint in (("mic", inp), ("reference", reference)):
+            name = token + "-" + role
+            path = folder / f"{label}-{role}.wav"
+            proc = pulse.spawn(["parecord", f"--client-name={name}",
+                                f"--stream-name={name}", f"--device={endpoint['name']}",
+                                "--file-format=wav", "--format=s16le", f"--rate={RATE}",
+                                "--channels=1", str(path)])
+            jobs.append((proc, True))
+            cap[name] = (proc, endpoint["index"])
+            paths[role] = path
+
+        deadline = time.monotonic() + 6
+        while True:
+            if any(proc.poll() is not None for proc, _ in jobs):
+                raise RuntimeError("Acquisizione interrotta prima della riproduzione")
+            observed, _ = snapshot()
+            if observed == set(cap):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Stream di cattura non osservati sul server")
+            time.sleep(.15)
+        print(f"[{label}] cattura microfono/riferimento attiva; resta in silenzio", flush=True)
+        time.sleep(1.0)
+        name = token + "-play"
+        player = pulse.spawn(["paplay", f"--client-name={name}", f"--stream-name={name}",
+                              f"--device={sink}", str(sample)])
+        jobs.append((player, False))
+        playback[name] = (player, out["index"])
+        deadline = time.monotonic() + 25
+        while player.poll() is None:
+            if time.monotonic() >= deadline or any(proc.poll() is not None for proc, is_cap in jobs if is_cap):
+                raise RuntimeError("Timeout/perdita di uno stream durante il duplex")
+            observed_in, observed_out = snapshot()
+            # Observations are sequential server queries, not a shared clock.
+            if player.poll() is None and observed_in == set(cap) and observed_out == set(playback):
+                overlap += 1
+            time.sleep(.15)
+        if player.returncode != 0:
+            raise RuntimeError("Riproduzione interrotta")
+        if overlap < 2:
+            raise RuntimeError("Overlap non dimostrato da almeno due osservazioni")
+        time.sleep(1.0)
+        observed, _ = snapshot()
+        if observed != set(cap):
+            raise RuntimeError("Cattura persa alla fine del playback")
+    finally:
+        for proc, is_cap in reversed(jobs):
+            stop_process(proc, is_cap)
+
+    # Recheck exact endpoint names and indexes; no silent reconnect/fallback.
+    after_in, after_out, _ = pair(pulse, source, sink)
+    after_master_in, after_master_out, after_ref = pair(pulse, master_source, master_sink)
+    if tuple(x["index"] for x in (inp, out, master_in, master_out, reference)) != tuple(
+            x["index"] for x in (after_in, after_out, after_master_in, after_master_out, after_ref)):
+        raise RuntimeError("Endpoint cambiato durante il test")
+    mic, ref = pcm_stats(paths["mic"]), pcm_stats(paths["reference"])
+    if min(mic["seconds"], ref["seconds"]) < 3 or abs(mic["seconds"] - ref["seconds"]) > 2:
+        raise RuntimeError("Finestre catturate non confrontabili")
+    if ref["rms_pct"] < .05 or ref["near_clip_pct"] > 0:
+        raise RuntimeError("Riferimento digitale assente o saturo")
+    report = {"trial": label, "overlap_observations": overlap,
+              "microphone": mic, "speaker_monitor": ref,
+              "window_mic_to_reference_db": relative_db(mic["rms_pct"], ref["rms_pct"]),
+              "acoustic_onset_verified": False, "aec_quality_verified": False}
+    print("[TRIAL] " + json.dumps(report, sort_keys=True), flush=True)
+    return report
+
+
+def compare(raw, filtered):
+    before, after = raw["window_mic_to_reference_db"], filtered["window_mic_to_reference_db"]
+    ref_shift = relative_db(filtered["speaker_monitor"]["rms_pct"], raw["speaker_monitor"]["rms_pct"])
+    comparable = (before is not None and after is not None and ref_shift is not None
+                  and abs(ref_shift) <= 3
+                  and raw["microphone"]["near_clip_pct"] == filtered["microphone"]["near_clip_pct"] == 0
+                  and abs(raw["microphone"]["seconds"] - filtered["microphone"]["seconds"]) <= 2
+                  and abs(raw["speaker_monitor"]["seconds"] - filtered["speaker_monitor"]["seconds"]) <= 2)
+    return {"reference_level_change_db": ref_shift,
+            "comparable_windows": comparable,
+            "relative_residual_reduction_db": before - after if comparable else None,
+            "metric": "whole_window_relative_rms_proxy_not_ERLE",
+            "aec_quality_verified": False, "double_talk_tested": False}
+
+
+def inventory(pulse):
+    print("[HOST] " + next((line for line in pulse.command("info").splitlines()
+                             if line.startswith("Server Name:")), "server name unavailable"))
+    for source in pulse.listing("sources"):
+        print("[SOURCE] " + str(source.get("name")))
+    sources = pulse.listing("sources")
+    for sink in pulse.listing("sinks"):
+        print("[SINK] " + str(sink.get("name")) + " reference=" + monitor_name(sink, sources))
+    print("[STREAMS] capture=%d playback=%d" % (len(pulse.listing("source-outputs")),
+                                              len(pulse.listing("sink-inputs"))))
+    print("[AEC EXISTING] " + str(sum(r.get("name") == "module-echo-cancel" for r in pulse.listing("modules"))))
+    print("[NOTE] Inventory only; no capture, module load or default change.")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="Read-only inventory (default)")
+    modes.add_argument("--run", action="store_true", help="Explicit acoustic playback/capture test")
+    p.add_argument("--source")
+    p.add_argument("--sink")
+    p.add_argument("--compare-aec", action="store_true", help="Opt-in temporary WebRTC echo module")
+    p.add_argument("--model", default="piper:it_IT-serena-medium")
+    a = p.parse_args(argv)
+    if a.compare_aec and not a.run:
+        p.error("--compare-aec requires --run")
+    if a.run and (not a.source or not a.sink or not sys.stdin.isatty()):
+        p.error("--run requires explicit source, sink and interactive terminal")
+    pulse = Pulse()
+    if not a.run:
+        inventory(pulse)
+        return 0
+    pair(pulse, a.source, a.sink)
+    quiet(pulse)
+    model = core.MODELS.get(a.model)
+    if not model or model["provider"] != "Piper" or core.availability(model) != "ready":
+        p.error("Select an already-installed local Piper model; no download")
+    defaults = pulse.defaults()
+    print("[CONSENT] Local only: the speaker plays synthetic speech while the mic "
+          "and its output monitor are recorded. Stay silent; no other people/audio apps. "
+          "Temporary WAVs deleted; no upload, no STT, no motion.", flush=True)
+    if a.compare_aec:
+        print("[CONSENT] Also create and remove one temporary WebRTC echo filter; "
+              "no persistent config or deliberate OS default change.", flush=True)
+    if input("Type SI to proceed: ").strip().upper() != "SI":
+        print("[STOP] Not authorized")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="rgd_voice_duplex_") as name:
+        folder = Path(name)
+        sample = folder / "test.wav"
+        piper_engine.ENGINE.synthesize_wav(core.piper_path(model["model"]), TEXT, sample)
+        duration = core.audio_duration(sample)
+        if not 4 <= duration <= 20 or sample.stat().st_size > 4 * 1024 * 1024:
+            raise RuntimeError("Durata/dimensione campione non ammessa")
+        digest = hashlib.sha256(sample.read_bytes()).hexdigest()
+        print(f"[SAMPLE] seconds={duration} sha256={digest}", flush=True)
+        quiet(pulse)
+        raw = trial(pulse, a.source, a.sink, a.source, a.sink, folder, sample, label="RAW")
+        if a.compare_aec:
+            with temporary_aec(pulse, a.source, a.sink) as (source, sink, mid):
+                filtered = trial(pulse, source, sink, a.source, a.sink, folder, sample,
+                                 label="AEC", module_id=mid)
+            print("[COMPARE] " + json.dumps(compare(raw, filtered), sort_keys=True), flush=True)
+        if pulse.defaults() != defaults:
+            raise RuntimeError("Default audio modificati esternamente o dal server")
+    print("[DONE] Local PCM overlap observed; acoustic quality and duplex conversation not accepted.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (KeyboardInterrupt, EOFError):
+        print("\n[STOP] Interrupted by operator.", file=sys.stderr)
+        raise SystemExit(130)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, wave.Error) as exc:
+        print(f"[HOLD] {exc}", file=sys.stderr)
+        raise SystemExit(1)
