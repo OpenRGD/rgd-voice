@@ -30,6 +30,12 @@ from . import core, piper_engine
 
 RATE = 16000
 MAX_SECONDS = 40
+STARTUP_MIN_FRAMES = 2 * RATE
+STARTUP_WINDOW_FRAMES = RATE // 2
+STARTUP_TIMEOUT_SECONDS = 8.0
+STARTUP_DC_LIMIT_PCT = 1.0
+STARTUP_MIC_RMS_LIMIT_PCT = 10.0
+STARTUP_REFERENCE_RMS_LIMIT_PCT = .05
 SAMPLE_PEAK_LIMIT = 16384  # ~ -6 dBFS, attenuation only in the laboratory.
 TEXT = ("Questa è una prova di ascolto. Il sistema riproduce una frase "
         "mentre il microfono resta attivo. Stiamo misurando il ritorno "
@@ -442,15 +448,47 @@ def pcm_stats(path):
         data = wav.readframes(n)
     if not 0 < n <= MAX_SECONDS * RATE or len(data) != n * 2:
         raise RuntimeError("Cattura vuota/troncata")
+    return summarize_pcm(decode_pcm(data))
+
+
+def decode_pcm(data):
+    if len(data) % 2:
+        raise RuntimeError("PCM16 troncato")
     samples = array("h")
     samples.frombytes(data)
     if sys.byteorder != "little":
         samples.byteswap()
+    return samples
+
+
+def read_raw_capture(path, *, live=False):
+    """Read bounded PCM16 from the same ongoing recorder, without reopening it."""
+    if not path.is_file():
+        if live:
+            return array("h")
+        raise RuntimeError("Cattura PCM assente")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_SECONDS * RATE * 2 + 1)
+    if len(data) > MAX_SECONDS * RATE * 2:
+        raise RuntimeError("Cattura PCM oltre il limite")
+    if live and len(data) % 2:
+        # A concurrent write may expose only the first byte of a sample.
+        # The final read still requires exact even length.
+        data = data[:-1]
+    if not live and not data:
+        raise RuntimeError("Cattura PCM vuota")
+    return decode_pcm(data)
+
+
+def summarize_pcm(samples):
+    n = len(samples)
+    if not 0 < n <= MAX_SECONDS * RATE:
+        raise RuntimeError("Cattura PCM vuota o oltre il limite")
     rms = math.sqrt(sum(x * x for x in samples) / n) / 32768
     prefix = samples[:RATE // 2]
     prefix_rms = math.sqrt(sum(x * x for x in prefix) / len(prefix)) / 32768
-    # Characterize startup separately; never discard it from acceptance.
-    # Bins are file-relative, not synchronized to the playback clock.
+    # Bins are relative to the supplied sample slice, not a shared clock.
+    # Startup samples remain visible in their own report.
     windows = []
     step = RATE // 2
     for start in range(0, n, step):
@@ -468,6 +506,34 @@ def pcm_stats(path):
             "peak_pct": 100 * max(abs(x) for x in samples) / 32768,
             "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in samples) / n,
             "halfsecond_windows": windows}
+
+
+def ready_prefix(samples, *, reference=False):
+    """A candidate boundary proved by complete pre-playback samples.
+
+    Require at least two seconds and the last two complete half-second
+    windows to have no near-rail samples, small signed mean, and quiet
+    RMS. Any trailing partial window stays in the operational capture.
+    """
+    step = STARTUP_WINDOW_FRAMES
+    end = len(samples) // step * step
+    if end < STARTUP_MIN_FRAMES:
+        return None
+    limit = STARTUP_REFERENCE_RMS_LIMIT_PCT if reference else STARTUP_MIC_RMS_LIMIT_PCT
+    for start in (end - 2 * step, end - step):
+        segment = samples[start:start + step]
+        if (any(abs(x) >= 32760 for x in segment)
+                or abs(100 * sum(segment) / (step * 32768)) > STARTUP_DC_LIMIT_PCT
+                or 100 * math.sqrt(sum(x * x for x in segment) / step) / 32768 > limit):
+            return None
+    return end
+
+
+def startup_snapshot(paths):
+    captures = {role: read_raw_capture(path, live=True) for role, path in paths.items()}
+    offsets = {role: ready_prefix(samples, reference=(role == "reference"))
+               for role, samples in captures.items()}
+    return captures, offsets
 
 
 def relative_db(mic, ref):
@@ -532,10 +598,10 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
         snapshot()  # No unrelated input/output before any capture.
         for role, endpoint in (("mic", inp), ("reference", reference)):
             name = token + "-" + role
-            path = folder / f"{label}-{role}.wav"
+            path = folder / f"{label}-{role}.pcm"
             proc = pulse.spawn(["parecord", f"--client-name={name}",
                                 f"--stream-name={name}", f"--device={endpoint['name']}",
-                                "--file-format=wav", "--format=s16le", f"--rate={RATE}",
+                                "--raw", "--format=s16le", f"--rate={RATE}",
                                 "--channels=1", str(path)])
             jobs.append((proc, True))
             cap[name] = (proc, endpoint["index"])
@@ -551,8 +617,36 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
             if time.monotonic() >= deadline:
                 raise RuntimeError("Stream di cattura non osservati sul server")
             time.sleep(.15)
-        print(f"[{label}] cattura microfono/riferimento attiva; resta in silenzio", flush=True)
-        time.sleep(1.0)
+        print(f"[{label}] inizializzazione audio; resta in silenzio", flush=True)
+        startup_origin = time.monotonic()
+        while True:
+            if any(proc.poll() is not None for proc, _ in jobs):
+                raise RuntimeError("Cattura persa durante inizializzazione")
+            observed, _, _ = snapshot()
+            if observed != set(cap):
+                raise RuntimeError("Cattura non continua durante inizializzazione")
+            captures, offsets = startup_snapshot(paths)
+            if all(value is not None for value in offsets.values()):
+                if abs(offsets["mic"] - offsets["reference"]) > 2 * RATE:
+                    raise RuntimeError("Inizializzazione: finestre PCM disallineate")
+                startup = {role: summarize_pcm(samples[:offsets[role]])
+                           for role, samples in captures.items()}
+                print("[STARTUP] " + json.dumps({
+                    "trial": label, "ready": True,
+                    "elapsed_seconds": time.monotonic() - startup_origin,
+                    "operational_start_frames": offsets,
+                    "microphone": startup["mic"], "speaker_monitor": startup["reference"],
+                }, sort_keys=True), flush=True)
+                break
+            if time.monotonic() - startup_origin >= STARTUP_TIMEOUT_SECONDS:
+                print("[STARTUP] " + json.dumps({
+                    "trial": label, "ready": False,
+                    "microphone": summarize_pcm(captures["mic"]) if captures["mic"] else None,
+                    "speaker_monitor": summarize_pcm(captures["reference"]) if captures["reference"] else None,
+                    "candidate_offsets": offsets,
+                }, sort_keys=True), flush=True)
+                raise RuntimeError("Inizializzazione audio non qualificata; riproduzione non avviata")
+            time.sleep(.15)
         name = token + "-play"
         player = pulse.spawn(["paplay", f"--client-name={name}", f"--stream-name={name}",
                               f"--device={sink}", str(sample)])
@@ -587,10 +681,21 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
     if tuple(x["index"] for x in (inp, out, master_in, master_out, reference)) != tuple(
             x["index"] for x in (after_in, after_out, after_master_in, after_master_out, after_ref)):
         raise RuntimeError("Endpoint cambiato durante il test")
-    mic, ref = pcm_stats(paths["mic"]), pcm_stats(paths["reference"])
+    all_mic, all_ref = read_raw_capture(paths["mic"]), read_raw_capture(paths["reference"])
+    # The boundary was decided from actual samples BEFORE playback.
+    # No retrospective selection, trimming of operational clipping, or reopen.
+    if len(all_mic) <= offsets["mic"] or len(all_ref) <= offsets["reference"]:
+        raise RuntimeError("Cattura operativa vuota")
+    mic = summarize_pcm(all_mic[offsets["mic"]:])
+    ref = summarize_pcm(all_ref[offsets["reference"]:])
+    full = {role: {k: v for k, v in summarize_pcm(samples).items()
+                   if k != "halfsecond_windows"}
+            for role, samples in (("mic", all_mic), ("reference", all_ref))}
     issues = reference_issues(mic, ref)
     mixer_after = mixer_snapshot(after_master_in, after_master_out)
     report = {"trial": label, "overlap_observations": overlap,
+              "startup_ready": True, "operational_start_frames": offsets,
+              "full_capture": full,
               "master_mixer_before": mixer_before, "master_mixer_after": mixer_after,
               "master_mixer_stable": mixer_known(mixer_before) and mixer_before == mixer_after,
               "aec_master_overlap_observations": master_overlap if module_id is not None else None,
@@ -609,6 +714,8 @@ def compare(raw, filtered):
     before, after = raw["window_mic_to_reference_db"], filtered["window_mic_to_reference_db"]
     ref_shift = relative_db(filtered["speaker_monitor"]["rms_pct"], raw["speaker_monitor"]["rms_pct"])
     comparable = (filtered.get("aec_master_route_observed") is True
+                  and raw.get("startup_ready") is True
+                  and filtered.get("startup_ready") is True
                   and raw.get("master_mixer_stable") is True
                   and filtered.get("master_mixer_stable") is True
                   and raw["master_mixer_before"] == filtered["master_mixer_before"]
@@ -620,7 +727,7 @@ def compare(raw, filtered):
     return {"reference_level_change_db": ref_shift,
             "comparable_windows": comparable,
             "relative_residual_reduction_db": before - after if comparable else None,
-            "metric": "whole_window_relative_rms_proxy_not_ERLE",
+            "metric": "post_readiness_window_relative_rms_proxy_not_ERLE",
             "aec_quality_verified": False, "double_talk_tested": False}
 
 

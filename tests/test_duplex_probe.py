@@ -306,6 +306,39 @@ class DuplexTests(unittest.TestCase):
         self.assertEqual(stats["halfsecond_windows"][1]["near_clip_pct"], 0)
         self.assertEqual(stats["seconds"], 2)
 
+    def test_startup_ready_boundary_requires_stable_preplayback_samples(self):
+        half = lab.STARTUP_WINDOW_FRAMES
+        clipped = array("h", [-32768]) * half
+        dc = array("h", [-10000]) * half
+        quiet = array("h", [100, -100]) * (half // 2)
+        self.assertIsNone(lab.ready_prefix(clipped + dc + quiet))
+        self.assertIsNone(lab.ready_prefix(clipped + dc + dc + quiet))
+        self.assertEqual(lab.ready_prefix(clipped + dc + quiet + quiet), 4 * half)
+        self.assertIsNone(lab.ready_prefix(quiet * 4, reference=True))
+        silence = array("h", [0]) * half
+        self.assertEqual(lab.ready_prefix(silence * 4, reference=True), 4 * half)
+        self.assertIsNone(lab.ready_prefix(silence * 3, reference=True))
+        # A partial subsequent window is not silently discarded.
+        self.assertEqual(lab.ready_prefix(quiet * 4 + clipped[:100]), 4 * half)
+
+    def test_startup_live_raw_preserves_complete_final_capture(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            paths = {"mic": folder / "mic.pcm", "reference": folder / "ref.pcm"}
+            self.assertEqual(len(lab.read_raw_capture(paths["mic"], live=True)), 0)
+            paths["mic"].write_bytes(b"\x00\x80" * (lab.RATE // 2)
+                                      + b"\x00\x00" * (lab.RATE * 3 // 2) + b"\x00")
+            paths["reference"].write_bytes(b"\x00\x00" * (lab.RATE * 2))
+            captures, offsets = lab.startup_snapshot(paths)
+            self.assertEqual(offsets, {"mic": lab.RATE * 2, "reference": lab.RATE * 2})
+            self.assertEqual(lab.summarize_pcm(captures["mic"])["near_clip_pct"], 25)
+            with self.assertRaises(RuntimeError):
+                lab.read_raw_capture(paths["mic"])
+            with paths["mic"].open("ab") as out:
+                out.write(b"\x80")
+            full = lab.read_raw_capture(paths["mic"])
+            self.assertEqual(lab.summarize_pcm(full[offsets["mic"]:])["near_clip_pct"], 100)
+
     def test_playback_sample_has_headroom_without_resampling_or_boost(self):
         with tempfile.TemporaryDirectory() as d:
             raw, output = Path(d) / "raw.wav", Path(d) / "play.wav"
@@ -346,7 +379,7 @@ class DuplexTests(unittest.TestCase):
         raw = {"window_mic_to_reference_db": -10,
                "microphone": {"seconds": 10, "near_clip_pct": 0},
                "speaker_monitor": {"rms_pct": 5, "seconds": 10},
-               "master_mixer_before": mixer, "master_mixer_stable": True}
+               "master_mixer_before": mixer, "master_mixer_stable": True, "startup_ready": True}
         filtered = {**raw, "window_mic_to_reference_db": -25,
                     "aec_master_route_observed": True}
         good = lab.compare(raw, filtered)
@@ -355,6 +388,7 @@ class DuplexTests(unittest.TestCase):
         self.assertFalse(good["aec_quality_verified"])
         self.assertFalse(good["double_talk_tested"])
         for bad in ({**filtered, "aec_master_route_observed": False},
+                    {**filtered, "startup_ready": False},
                     {**filtered, "master_mixer_stable": False},
                     {**filtered, "microphone": {"seconds": 10, "near_clip_pct": .1}},
                     {**filtered, "speaker_monitor": {"rms_pct": 20, "seconds": 10}}):

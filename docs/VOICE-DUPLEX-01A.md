@@ -59,9 +59,22 @@ record framing preserves those arguments and separates the optional
 usage counter from module arguments. Decimal-string stream owner IDs
 are normalized to numeric IDs at the transport boundary.
 Module ownership still requires exact matching arguments and route.
-The measured WAV metrics include file-relative half-second RMS, signed
-mean and near-rail sample counts to localize startup transients or DC
-saturation without discarding samples or relaxing the comparison gate.
+The PCM metrics include half-second RMS, signed mean and near-rail
+sample counts. Each trial starts the existing parecord streams in raw
+PCM16 mode, retaining the same open streams through playback. Before
+starting the player, require at least two seconds of complete captured
+samples and two consecutive complete half-second windows per stream:
+no near-rail samples, absolute signed mean <=1% FS, microphone RMS <=10%
+FS and monitor RMS <=0.05% FS. These are explicit provisional quiet-lab
+readiness thresholds, not a universal speech detector. Timeout after
+eight seconds of startup polling without readiness: no playback; print
+observed startup metrics. Use only a boundary decided before playback,
+never trim retrospectively. Report startup separately, retain full-capture
+aggregate metrics and evaluate all operational samples after the boundary
+(including partial-window tails); operational clipping still fails the
+comparison. This is measured initialization, not a calibrated acoustic
+clock or proof of real microphone sensitivity. Both streams retain their
+own sample offsets; native timing alignment remains unqualified.
 A missing tool/socket/required field is HOLD; no packages are installed.
 
     read -r -p "Exact physical microphone source: " SOURCE
@@ -111,14 +124,17 @@ reset the sound server or delete any other user's audio data.
   streams. No fallback to a different device. Point-in-time sequential
   graph observations, not atomic shared clock, PERIPH resource lease,
   guarantee against hidden native streams, or physical identity proof.
-- Report duration, peak, RMS, near-clipping, first half-second quiet-window
-  RMS, whole-window mic-to-digital-monitor RMS ratio, observed master
-  mixer levels. Only report exploratory residual reduction if both trials
-  have comparable durations, monitor level within 3 dB, observed stable
-  master mixer, no microphone clipping, and observed AEC master route.
+- Report duration, peak, RMS, near-clipping, startup readiness and full
+  capture aggregates, post-readiness mic-to-digital-monitor RMS ratio,
+  observed master mixer levels. Only report exploratory residual reduction
+  if both trials have verified pre-playback readiness, comparable
+  operational durations, monitor level within 3 dB, observed stable
+  master mixer, no operational microphone clipping, and observed AEC master
+  route. Startup saturation remains reported, never called a clean
+  full-window result.
   The threshold and two overlap observations are provisional test choices,
-  not accuracy guarantees. Whole-window ratio is NOT ERLE or calibrated
-  acoustic echo loss; independent capture windows are not sample-aligned,
+  not accuracy guarantees. Post-readiness window ratio is NOT ERLE or
+  calibrated acoustic echo loss; independent capture windows are not sample-aligned,
   noise suppression/AGC can affect levels, and residual reduction alone
   could also mean unwanted speech suppression. No automatic AEC selection.
   If the reference is below the RMS threshold, near clipping, or the
