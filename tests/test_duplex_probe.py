@@ -88,6 +88,42 @@ class DuplexTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.parse_modules(bad)
 
+    def test_module_inventory_real_multiline_native_shape(self):
+        # Sanitized structure from the observed PipeWire short-list output.
+        raw = (
+            "1\tlibpipewire-module-rt\t{\n"
+            "            nice.level = -11\n"
+            "            rt.prio = 60\n"
+            "            #rt.time.soft = -1\n"
+            "        }\t\n"
+            "2\tlibpipewire-module-protocol-native\t{\n"
+            "            #sockets = [ { name = \"pipewire-0\" } ]\n"
+            "\n"
+            "\t}\t\n"
+            "6\tlibpipewire-module-metadata\t\t\n"
+            "20\tlibpipewire-module-link-factory\t{\n"
+            "            #allow.link.passive = false\n"
+            "\t}\t\n"
+            "536870912\tmodule-always-sink\t\t\n"
+            "536870916\tmodule-echo-cancel\tsource_master=mic sink_master=speaker "
+            "source_name=rgd_test_source sink_name=rgd_test_sink aec_method=webrtc\t3\n"
+        )
+        rows = lab.parse_modules(raw.strip())
+        self.assertEqual([x["index"] for x in rows], [1, 2, 6, 20, 536870912, 536870916])
+        self.assertTrue(rows[0]["argument"].endswith("}"))
+        self.assertIn("nice.level = -11", rows[0]["argument"])
+        self.assertEqual(rows[2]["argument"], "")
+        self.assertTrue(lab.module_match(rows[-1], {
+            "source_master": "mic", "sink_master": "speaker",
+            "source_name": "rgd_test_source", "sink_name": "rgd_test_sink",
+            "aec_method": "webrtc",
+        }))
+        with self.assertRaises(RuntimeError):
+            lab.parse_modules("1\tlibpipewire-module-rt\t{\n  nice.level = -11\n"
+                              "2\tmodule-echo-cancel\t\t")
+        with self.assertRaises(RuntimeError):
+            lab.parse_modules("1\tmodule-a\t\t\n1\tmodule-b\t\t")
+
     def test_stream_owner_module_decimal_string_is_normalized_at_boundary(self):
         client = lab.Pulse.__new__(lab.Pulse)
         raw = '[{"index": 41, "source": 1, "owner_module": "536870916", "corked": false}]'

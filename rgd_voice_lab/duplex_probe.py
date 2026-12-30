@@ -53,20 +53,52 @@ def pulse_index(value):
 
 
 def parse_modules(raw):
-    """pactl's short text includes module IDs omitted by some JSON encoders."""
+    """Read tab-framed pactl records, including native multiline arguments.
+
+    pactl emits index, name, argument and usage counter (possibly empty).
+    PipeWire native module configuration can contain literal newlines.
+    Never interpret an indented configuration line as a module ID.
+    """
+    header = re.compile(r"([0-9]{1,10})\t([A-Za-z0-9_.-]+)(?:\t(.*))?\Z")
     rows, seen = [], set()
+    current = None
+    argument_lines = []
+
+    def finish():
+        if current is None:
+            return
+        argument = "\n".join(argument_lines)
+        # The final field is the optional usage counter, not a module arg.
+        if "\t" in argument:
+            head, tail = argument.rsplit("\t", 1)
+            if not tail or re.fullmatch(r"[0-9]+", tail):
+                argument = head
+        argument = argument.strip()
+        # Native SPA-JSON configurations are brace-delimited; an
+        # unterminated multiline record cannot establish identity.
+        if len(argument_lines) > 1 and not (
+                argument.startswith("{") and argument.endswith("}")):
+            raise RuntimeError("Argomenti multilinea del modulo incompleti")
+        rows.append({**current, "argument": argument})
+
     for line in raw.splitlines():
-        if not line.strip():
+        match = header.fullmatch(line)
+        if match:
+            finish()
+            index = pulse_index(match.group(1))
+            if index is None or index in seen:
+                raise RuntimeError("ID modulo testuale non valido o duplicato")
+            seen.add(index)
+            current = {"index": index, "name": match.group(2)}
+            argument_lines = [match.group(3) or ""]
+        elif current is not None and argument_lines[0].lstrip().startswith("{") and (
+                not line.strip() or line[0].isspace() or line.startswith("}")):
+            argument_lines.append(line)
+        elif not line.strip():
             continue
-        columns = line.split(None, 2)
-        if len(columns) < 2:
+        else:
             raise RuntimeError("Inventario moduli testuale non valido")
-        index = pulse_index(columns[0])
-        if index is None or index in seen:
-            raise RuntimeError("ID modulo testuale non valido o duplicato")
-        seen.add(index)
-        rows.append({"index": index, "name": columns[1],
-                     "argument": columns[2].rstrip() if len(columns) == 3 else ""})
+    finish()
     return rows
 
 

@@ -53,8 +53,11 @@ services or host-specific exceptions. Production coexistence and native
 graph/ownership qualification belong to the subsequent reviewed audio
 routing/PERIPH work.
 Module identity is read from the numeric short text inventory, because
-some versions of pactl omit module IDs in JSON; decimal-string stream
-owner IDs are normalized to numeric IDs at the transport boundary.
+some versions of pactl omit module IDs in JSON. The tab-delimited short
+inventory may contain literal multiline native PipeWire configurations;
+record framing preserves those arguments and separates the optional
+usage counter from module arguments. Decimal-string stream owner IDs
+are normalized to numeric IDs at the transport boundary.
 Module ownership still requires exact matching arguments and route.
 The measured WAV metrics include file-relative half-second RMS, signed
 mean and near-rail sample counts to localize startup transients or DC
