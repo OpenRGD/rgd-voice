@@ -1,7 +1,7 @@
 # VOICE-DUPLEX-01A — Simultaneous Audio I/O & Acoustic Echo Reference
 
 Status: source-only laboratory candidate, stacked on #14, physical host
-qualification pending. See roadmap #13. No conversational full-duplex,
+qualification pending. See roadmap #13 and the [dated experimental record](experiments/VOICE-DUPLEX-01A-2026-12-30.md) (including blocked and unsuccessful trials). No conversational full-duplex,
 barge-in, AEC quality acceptance, installation/activation or physical authority.
 
 ## Reuse the host's DSP, not a second Voice audio stack
