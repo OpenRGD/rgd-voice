@@ -52,7 +52,14 @@ externally with operator consent; no automatic stop/unload of foreign
 services or host-specific exceptions. Production coexistence and native
 graph/ownership qualification belong to the subsequent reviewed audio
 routing/PERIPH work.
-A missing tool/socket/JSON field is HOLD; no packages are installed.
+Module identity is read from the numeric short text inventory, because
+some versions of pactl omit module IDs in JSON; decimal-string stream
+owner IDs are normalized to numeric IDs at the transport boundary.
+Module ownership still requires exact matching arguments and route.
+The measured WAV metrics include file-relative half-second RMS, signed
+mean and near-rail sample counts to localize startup transients or DC
+saturation without discarding samples or relaxing the comparison gate.
+A missing tool/socket/required field is HOLD; no packages are installed.
 
     read -r -p "Exact physical microphone source: " SOURCE
     read -r -p "Exact physical speaker sink: " SINK

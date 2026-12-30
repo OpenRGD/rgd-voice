@@ -42,6 +42,33 @@ def endpoint_name(value):
     return value
 
 
+def pulse_index(value):
+    """Decode a Pulse uint32 object index, excluding PA_INVALID_INDEX."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
+        value = int(value)
+    if type(value) is int and 0 <= value < 0xFFFFFFFF:
+        return value
+    return None
+
+
+def parse_modules(raw):
+    """pactl's short text includes module IDs omitted by some JSON encoders."""
+    rows, seen = [], set()
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        columns = line.split(None, 2)
+        if len(columns) < 2:
+            raise RuntimeError("Inventario moduli testuale non valido")
+        index = pulse_index(columns[0])
+        if index is None or index in seen:
+            raise RuntimeError("ID modulo testuale non valido o duplicato")
+        seen.add(index)
+        rows.append({"index": index, "name": columns[1],
+                     "argument": columns[2].rstrip() if len(columns) == 3 else ""})
+    return rows
+
+
 class Pulse:
     """Only the current local user's Pulse-compatible socket; no remote audio."""
     def __init__(self):
@@ -63,9 +90,18 @@ class Pulse:
     def listing(self, kind):
         if kind not in ("sources", "sinks", "source-outputs", "sink-inputs", "modules"):
             raise ValueError("Inventario non ammesso")
+        if kind == "modules":
+            # PulseAudio pactl 17 omits index in BOTH module JSON variants;
+            # the same client can talk to PipeWire. Never infer ID by order.
+            return parse_modules(self.command("list", "short", "modules"))
         result = json.loads(self.command("--format=json", "list", kind))
         if not isinstance(result, list) or not all(isinstance(x, dict) for x in result):
             raise RuntimeError("Inventario audio JSON non supportato")
+        for row in result:
+            # The JSON client also serializes owner_module as a decimal
+            # string (or null); normalize once at the transport boundary.
+            if "owner_module" in row:
+                row["owner_module"] = pulse_index(row["owner_module"])
         return result
 
     def defaults(self):
@@ -335,10 +371,25 @@ def pcm_stats(path):
     rms = math.sqrt(sum(x * x for x in samples) / n) / 32768
     prefix = samples[:RATE // 2]
     prefix_rms = math.sqrt(sum(x * x for x in prefix) / len(prefix)) / 32768
+    # Characterize startup separately; never discard it from acceptance.
+    # Bins are file-relative, not synchronized to the playback clock.
+    windows = []
+    step = RATE // 2
+    for start in range(0, n, step):
+        segment = samples[start:start + step]
+        size = len(segment)
+        windows.append({
+            "start_seconds": start / RATE,
+            "seconds": size / RATE,
+            "rms_pct": 100 * math.sqrt(sum(x * x for x in segment) / size) / 32768,
+            "mean_pct_fs": 100 * sum(segment) / (size * 32768),
+            "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in segment) / size,
+        })
     return {"seconds": n / RATE, "rms_pct": 100 * rms,
             "initial_halfsecond_rms_pct": 100 * prefix_rms,
             "peak_pct": 100 * max(abs(x) for x in samples) / 32768,
-            "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in samples) / n}
+            "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in samples) / n,
+            "halfsecond_windows": windows}
 
 
 def relative_db(mic, ref):

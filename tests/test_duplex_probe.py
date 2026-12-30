@@ -70,6 +70,50 @@ class FakePulse:
 
 
 class DuplexTests(unittest.TestCase):
+    def test_module_inventory_uses_numeric_short_text_without_json_index(self):
+        client = lab.Pulse.__new__(lab.Pulse)
+        raw = ("536870916\tmodule-echo-cancel\tsource_master=mic sink_master=speaker "
+               "source_name=rgd_test_source sink_name=rgd_test_sink aec_method=webrtc\t\n"
+               "9\tmodule-native-protocol-unix\t\n")
+        with patch.object(client, "command", return_value=raw) as cmd:
+            rows = client.listing("modules")
+        cmd.assert_called_once_with("list", "short", "modules")
+        self.assertEqual(rows[0]["index"], 536870916)
+        self.assertEqual(rows[1], {"index": 9, "name": "module-native-protocol-unix",
+                                   "argument": ""})
+        self.assertEqual(rows[0]["argument"].split()[-1], "aec_method=webrtc")
+        self.assertEqual(lab.parse_modules(""), [])
+        for bad in ("not-an-id module-test", "1", "1 module-a\n1 module-b",
+                    "4294967295 module-invalid", "-1 module-invalid"):
+            with self.assertRaises(RuntimeError):
+                lab.parse_modules(bad)
+
+    def test_stream_owner_module_decimal_string_is_normalized_at_boundary(self):
+        client = lab.Pulse.__new__(lab.Pulse)
+        raw = '[{"index": 41, "source": 1, "owner_module": "536870916", "corked": false}]'
+        with patch.object(client, "command", return_value=raw):
+            rows = client.listing("source-outputs")
+        self.assertTrue(lab.module_route(rows, "source", 536870916, 1))
+        self.assertEqual(lab.check_routes(rows, "source", {}, 536870916, 1), set())
+        for invalid in (None, True, "-1", "4294967295", "1.0", "abc", 0xFFFFFFFF):
+            self.assertIsNone(lab.pulse_index(invalid))
+
+    def test_module_short_inventory_supports_exact_lookup_and_cleanup(self):
+        p = FakePulse()
+        p.module_id = 536870916
+        original = p.listing
+        def listing(kind):
+            rows = original(kind)
+            if kind == "modules":
+                return lab.parse_modules("\n".join(
+                    f"{r['index']}\t{r['name']}\t{r.get('argument', '')}" for r in rows))
+            return rows
+        with patch.object(p, "listing", side_effect=listing):
+            with lab.temporary_aec(p, "mic", "speaker") as (_, _, mid):
+                self.assertEqual(mid, 536870916)
+        self.assertIsNone(p.args)
+        self.assertEqual(p.commands[-1], ("unload-module", "536870916"))
+
     def test_explicit_pair_uses_server_monitor_relation(self):
         p = FakePulse()
         source, sink, monitor = lab.pair(p, "mic", "speaker")
@@ -209,6 +253,22 @@ class DuplexTests(unittest.TestCase):
             path.write_bytes(path.read_bytes()[:-2])
             with self.assertRaises(RuntimeError):
                 lab.pcm_stats(path)
+
+    def test_startup_saturation_is_localized_without_hiding_full_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "startup.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(lab.RATE)
+                w.writeframes(b"\x00\x80" * (lab.RATE // 2) +
+                              b"\x00\x00" * (lab.RATE * 3 // 2))
+            stats = lab.pcm_stats(path)
+        self.assertEqual(stats["near_clip_pct"], 25)
+        self.assertEqual(stats["halfsecond_windows"][0]["near_clip_pct"], 100)
+        self.assertEqual(stats["halfsecond_windows"][0]["mean_pct_fs"], -100)
+        self.assertEqual(stats["halfsecond_windows"][1]["near_clip_pct"], 0)
+        self.assertEqual(stats["seconds"], 2)
 
     def test_comparison_requires_route_levels_and_no_clipping(self):
         mixer = {"input": {"mute": False, "volume_values": {"mono": 1}},
