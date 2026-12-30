@@ -240,6 +240,23 @@ class DuplexTests(unittest.TestCase):
         trial.assert_not_called()
         synth.assert_not_called()
 
+    def test_inventory_preserves_explicit_pair_and_unselected_mode(self):
+        p = FakePulse()
+        p.inputs = [{"index": 41, "source": 1, "corked": False}]
+        p.outputs = [{"index": 42, "sink": 2, "corked": False}]
+        with patch.object(lab, "print_stream_diagnostics") as show:
+            lab.inventory(p, "mic", "speaker")
+            selected = show.call_args.args[0]
+            self.assertEqual([x["endpoint"] for x in selected], ["mic", "speaker"])
+            self.assertEqual([x["relation"] for x in selected],
+                             ["selected_route", "selected_route"])
+            lab.inventory(p)
+            unselected = show.call_args.args[0]
+            self.assertEqual([x["endpoint"] for x in unselected], ["mic", "speaker"])
+            self.assertEqual([x["relation"] for x in unselected],
+                             ["route_unclassified", "route_unclassified"])
+        self.assertEqual(p.commands, [("info",), ("info",)])
+
     def test_declined_consent_no_capture_synthesis_or_filter(self):
         p = FakePulse()
         with patch.object(lab, "Pulse", return_value=p), \

@@ -488,11 +488,12 @@ def inventory(pulse, source=None, sink=None):
         if line.startswith(("Server Name:", "Server Version:")):
             print("[HOST] " + line)
     print("[DEFAULTS] " + json.dumps(pulse.defaults()))
-    for source in pulse.listing("sources"):
-        print("[SOURCE] " + str(source.get("name")))
     sources = pulse.listing("sources")
-    for sink in pulse.listing("sinks"):
-        print("[SINK] " + str(sink.get("name")) + " reference=" + monitor_name(sink, sources))
+    sinks = pulse.listing("sinks")
+    for source_row in sources:
+        print("[SOURCE] " + str(source_row.get("name")))
+    for sink_row in sinks:
+        print("[SINK] " + str(sink_row.get("name")) + " reference=" + monitor_name(sink_row, sources))
     source_rows, sink_rows = pulse.listing("source-outputs"), pulse.listing("sink-inputs")
     print("[STREAMS] capture=%d playback=%d" % (len(source_rows), len(sink_rows)))
     print_stream_diagnostics(stream_diagnostics(pulse, source, sink,
