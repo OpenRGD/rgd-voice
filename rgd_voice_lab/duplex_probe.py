@@ -101,8 +101,9 @@ def monitor_name(sink, sources):
 def pair(pulse, source, sink):
     sources, sinks = pulse.listing("sources"), pulse.listing("sinks")
     inp, out = named(sources, source), named(sinks, sink)
-    monitors = {monitor_name(row, sources) for row in sinks}
-    if source in monitors or source.endswith(".monitor"):
+    monitors = {row.get("monitor_source_name", row.get("monitor_source")) for row in sinks}
+    if (source in monitors or inp["index"] in monitors or source.endswith(".monitor")
+            or (inp.get("properties") or {}).get("device.class") == "monitor"):
         raise ValueError("Il microfono non puo essere un monitor di uscita")
     ref = named(sources, monitor_name(out, sources))
     if inp.get("mute") is True or out.get("mute") is True:
@@ -165,11 +166,19 @@ def temporary_aec(pulse, source, sink):
         if not returned.isdecimal():
             raise RuntimeError("ID restituito dal server non valido")
         loaded = int(returned)
-        if lookup_module(pulse, args) != loaded:
-            raise RuntimeError("Argomenti/identita del modulo non verificabili")
-        if pulse.defaults() != defaults:
-            raise RuntimeError("Il server ha cambiato i default audio: prova interrotta")
         print(f"[AEC MODULE] id={loaded}", flush=True)
+        deadline = time.monotonic() + 5
+        while True:
+            if pulse.defaults() != defaults:
+                raise RuntimeError("Il server ha cambiato i default audio: prova interrotta")
+            if lookup_module(pulse, args) == loaded:
+                sources, sinks = pulse.listing("sources"), pulse.listing("sinks")
+                if (any(r.get("name") == args["source_name"] for r in sources)
+                        and any(r.get("name") == args["sink_name"] for r in sinks)):
+                    break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Argomenti/identita/endpoint del modulo non verificabili")
+            time.sleep(.15)
         yield args["source_name"], args["sink_name"], loaded
     finally:
         # Even if the load command timed out after creation, recover ONLY
@@ -181,13 +190,16 @@ def temporary_aec(pulse, source, sink):
             pulse.command("unload-module", str(match), timeout=10)
         elif loaded is not None:
             raise RuntimeError(f"Impossibile verificare il modulo {loaded} per la pulizia; controlla pactl list modules")
-        if lookup_module(pulse, args) is not None:
-            raise RuntimeError("Modulo temporaneo ancora presente")
-        names = {r.get("name") for r in pulse.listing("sources") + pulse.listing("sinks")}
-        if args["source_name"] in names or args["sink_name"] in names:
-            raise RuntimeError("Endpoint temporanei ancora presenti")
-        if pulse.defaults() != defaults:
-            raise RuntimeError("Default audio diversi dal preflight: ripristino manuale necessario")
+        deadline = time.monotonic() + 5
+        while True:
+            names = {r.get("name") for r in pulse.listing("sources") + pulse.listing("sinks")}
+            gone = (lookup_module(pulse, args) is None
+                    and args["source_name"] not in names and args["sink_name"] not in names)
+            if gone and pulse.defaults() == defaults:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Pulizia/default non confermati; controllare il modulo e i default manualmente")
+            time.sleep(.15)
         print("[AEC CLEANUP] endpoint rimossi; default invariati", flush=True)
 
 
@@ -197,7 +209,7 @@ def check_routes(rows, field, expected, module_id=None, master_index=None):
     Unknown streams fail closed. Only filter-owned streams on the declared
     master are permitted. An unobservable native backend link stays HOLD.
     """
-    seen = set()
+    seen, matched = set(), set()
     for row in rows:
         props = row.get("properties") or {}
         name = props.get("application.name")
@@ -206,8 +218,9 @@ def check_routes(rows, field, expected, module_id=None, master_index=None):
             pid = props.get("application.process.id")
             if pid is not None and str(pid) != str(proc.pid):
                 raise RuntimeError("Identita stream cambiata")
-            if name in seen or row.get(field) != target:
+            if name in matched or row.get(field) != target:
                 raise RuntimeError("Stream duplicato o instradato a un endpoint diverso")
+            matched.add(name)
             if row.get("corked") is False:
                 seen.add(name)
             else:
@@ -229,6 +242,26 @@ def stop_process(proc, capture=False):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=3)
+            raise RuntimeError("Processo audio terminato forzatamente")
+    if capture and proc.returncode not in (0, 130, -signal.SIGINT):
+        raise RuntimeError("Recorder terminato con errore")
+
+
+def stop_all(jobs):
+    errors = []
+    for proc, capture in reversed(jobs):
+        try:
+            stop_process(proc, capture)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            errors.append(str(exc))
+    if errors:
+        raise RuntimeError("Pulizia audio incompleta: " + "; ".join(errors))
+
+
+def module_route(rows, field, module_id, target):
+    return module_id is not None and any(
+        row.get("owner_module") == module_id and row.get(field) == target
+        and row.get("corked") is False for row in rows)
 
 
 def pcm_stats(path):
@@ -269,13 +302,15 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
     paths = {}
     playback = {}
     overlap = 0
+    master_overlap = 0
 
     def snapshot():
-        inputs = check_routes(pulse.listing("source-outputs"), "source", cap,
-                              module_id, master_in["index"])
-        outputs = check_routes(pulse.listing("sink-inputs"), "sink", playback,
-                               module_id, master_out["index"])
-        return inputs, outputs
+        source_rows, sink_rows = pulse.listing("source-outputs"), pulse.listing("sink-inputs")
+        inputs = check_routes(source_rows, "source", cap, module_id, master_in["index"])
+        outputs = check_routes(sink_rows, "sink", playback, module_id, master_out["index"])
+        master_observed = (module_route(source_rows, "source", module_id, master_in["index"])
+                           and module_route(sink_rows, "sink", module_id, master_out["index"]))
+        return inputs, outputs, master_observed
 
     try:
         snapshot()  # No unrelated input/output before any capture.
@@ -294,7 +329,7 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
         while True:
             if any(proc.poll() is not None for proc, _ in jobs):
                 raise RuntimeError("Acquisizione interrotta prima della riproduzione")
-            observed, _ = snapshot()
+            observed, _, _ = snapshot()
             if observed == set(cap):
                 break
             if time.monotonic() >= deadline:
@@ -311,22 +346,22 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
         while player.poll() is None:
             if time.monotonic() >= deadline or any(proc.poll() is not None for proc, is_cap in jobs if is_cap):
                 raise RuntimeError("Timeout/perdita di uno stream durante il duplex")
-            observed_in, observed_out = snapshot()
+            observed_in, observed_out, masters = snapshot()
             # Observations are sequential server queries, not a shared clock.
             if player.poll() is None and observed_in == set(cap) and observed_out == set(playback):
                 overlap += 1
+                master_overlap += int(masters)
             time.sleep(.15)
         if player.returncode != 0:
             raise RuntimeError("Riproduzione interrotta")
         if overlap < 2:
             raise RuntimeError("Overlap non dimostrato da almeno due osservazioni")
         time.sleep(1.0)
-        observed, _ = snapshot()
+        observed, _, _ = snapshot()
         if observed != set(cap):
             raise RuntimeError("Cattura persa alla fine del playback")
     finally:
-        for proc, is_cap in reversed(jobs):
-            stop_process(proc, is_cap)
+        stop_all(jobs)
 
     # Recheck exact endpoint names and indexes; no silent reconnect/fallback.
     after_in, after_out, _ = pair(pulse, source, sink)
@@ -340,6 +375,8 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
     if ref["rms_pct"] < .05 or ref["near_clip_pct"] > 0:
         raise RuntimeError("Riferimento digitale assente o saturo")
     report = {"trial": label, "overlap_observations": overlap,
+              "aec_master_overlap_observations": master_overlap if module_id is not None else None,
+              "aec_master_route_observed": master_overlap >= 2 if module_id is not None else None,
               "microphone": mic, "speaker_monitor": ref,
               "window_mic_to_reference_db": relative_db(mic["rms_pct"], ref["rms_pct"]),
               "acoustic_onset_verified": False, "aec_quality_verified": False}
@@ -350,7 +387,8 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
 def compare(raw, filtered):
     before, after = raw["window_mic_to_reference_db"], filtered["window_mic_to_reference_db"]
     ref_shift = relative_db(filtered["speaker_monitor"]["rms_pct"], raw["speaker_monitor"]["rms_pct"])
-    comparable = (before is not None and after is not None and ref_shift is not None
+    comparable = (filtered.get("aec_master_route_observed") is True
+                  and before is not None and after is not None and ref_shift is not None
                   and abs(ref_shift) <= 3
                   and raw["microphone"]["near_clip_pct"] == filtered["microphone"]["near_clip_pct"] == 0
                   and abs(raw["microphone"]["seconds"] - filtered["microphone"]["seconds"]) <= 2
@@ -363,8 +401,10 @@ def compare(raw, filtered):
 
 
 def inventory(pulse):
-    print("[HOST] " + next((line for line in pulse.command("info").splitlines()
-                             if line.startswith("Server Name:")), "server name unavailable"))
+    for line in pulse.command("info").splitlines():
+        if line.startswith(("Server Name:", "Server Version:")):
+            print("[HOST] " + line)
+    print("[DEFAULTS] " + json.dumps(pulse.defaults()))
     for source in pulse.listing("sources"):
         print("[SOURCE] " + str(source.get("name")))
     sources = pulse.listing("sources")
@@ -393,6 +433,12 @@ def main(argv=None):
     pulse = Pulse()
     if not a.run:
         inventory(pulse)
+        if a.source or a.sink:
+            if not (a.source and a.sink):
+                p.error("Specificare entrambi gli endpoint")
+            inp, out, ref = pair(pulse, a.source, a.sink)
+            print("[PAIR] " + json.dumps({"source": inp["name"], "sink": out["name"],
+                                          "reference": ref["name"]}))
         return 0
     pair(pulse, a.source, a.sink)
     quiet(pulse)
@@ -424,7 +470,10 @@ def main(argv=None):
             with temporary_aec(pulse, a.source, a.sink) as (source, sink, mid):
                 filtered = trial(pulse, source, sink, a.source, a.sink, folder, sample,
                                  label="AEC", module_id=mid)
-            print("[COMPARE] " + json.dumps(compare(raw, filtered), sort_keys=True), flush=True)
+            report = compare(raw, filtered)
+            print("[COMPARE] " + json.dumps(report, sort_keys=True), flush=True)
+            if not report["comparable_windows"]:
+                raise RuntimeError("AEC non qualificato: routing master o finestre comparabili non dimostrati")
         if pulse.defaults() != defaults:
             raise RuntimeError("Default audio modificati esternamente o dal server")
     print("[DONE] Local PCM overlap observed; acoustic quality and duplex conversation not accepted.")
