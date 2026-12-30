@@ -279,7 +279,10 @@ def pcm_stats(path):
     if sys.byteorder != "little":
         samples.byteswap()
     rms = math.sqrt(sum(x * x for x in samples) / n) / 32768
+    prefix = samples[:RATE // 2]
+    prefix_rms = math.sqrt(sum(x * x for x in prefix) / len(prefix)) / 32768
     return {"seconds": n / RATE, "rms_pct": 100 * rms,
+            "initial_halfsecond_rms_pct": 100 * prefix_rms,
             "peak_pct": 100 * max(abs(x) for x in samples) / 32768,
             "near_clip_pct": 100 * sum(abs(x) >= 32760 for x in samples) / n}
 
@@ -290,12 +293,30 @@ def relative_db(mic, ref):
     return 20 * math.log10(mic / ref)
 
 
+def mixer_snapshot(inp, out):
+    """Report observable host mixer levels without changing them."""
+    def state(row):
+        volume = row.get("volume")
+        values = {k: v.get("value") for k, v in volume.items()
+                  if isinstance(v, dict)} if isinstance(volume, dict) else {}
+        return {"mute": row.get("mute"), "volume_values": values}
+    return {"input": state(inp), "output": state(out)}
+
+
+def mixer_known(state):
+    return all(isinstance(item.get("mute"), bool)
+               and bool(item.get("volume_values"))
+               and all(type(value) is int for value in item["volume_values"].values())
+               for item in state.values())
+
+
 def trial(pulse, source, sink, master_source, master_sink, folder, sample,
           *, label, module_id=None):
     # The physical sink's monitor is the independent digital output reference,
     # including for the virtual AEC sink. It is not a microphone.
     inp, out, _ = pair(pulse, source, sink)
     master_in, master_out, reference = pair(pulse, master_source, master_sink)
+    mixer_before = mixer_snapshot(master_in, master_out)
     token = "rgd-duplex-" + uuid.uuid4().hex[:12]
     jobs = []
     cap = {}
@@ -348,7 +369,9 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
                 raise RuntimeError("Timeout/perdita di uno stream durante il duplex")
             observed_in, observed_out, masters = snapshot()
             # Observations are sequential server queries, not a shared clock.
-            if player.poll() is None and observed_in == set(cap) and observed_out == set(playback):
+            if observed_in != set(cap):
+                raise RuntimeError("Cattura non continua durante il playback")
+            if player.poll() is None and observed_out == set(playback):
                 overlap += 1
                 master_overlap += int(masters)
             time.sleep(.15)
@@ -374,7 +397,10 @@ def trial(pulse, source, sink, master_source, master_sink, folder, sample,
         raise RuntimeError("Finestre catturate non confrontabili")
     if ref["rms_pct"] < .05 or ref["near_clip_pct"] > 0:
         raise RuntimeError("Riferimento digitale assente o saturo")
+    mixer_after = mixer_snapshot(after_master_in, after_master_out)
     report = {"trial": label, "overlap_observations": overlap,
+              "master_mixer_before": mixer_before, "master_mixer_after": mixer_after,
+              "master_mixer_stable": mixer_known(mixer_before) and mixer_before == mixer_after,
               "aec_master_overlap_observations": master_overlap if module_id is not None else None,
               "aec_master_route_observed": master_overlap >= 2 if module_id is not None else None,
               "microphone": mic, "speaker_monitor": ref,
@@ -388,6 +414,9 @@ def compare(raw, filtered):
     before, after = raw["window_mic_to_reference_db"], filtered["window_mic_to_reference_db"]
     ref_shift = relative_db(filtered["speaker_monitor"]["rms_pct"], raw["speaker_monitor"]["rms_pct"])
     comparable = (filtered.get("aec_master_route_observed") is True
+                  and raw.get("master_mixer_stable") is True
+                  and filtered.get("master_mixer_stable") is True
+                  and raw["master_mixer_before"] == filtered["master_mixer_before"]
                   and before is not None and after is not None and ref_shift is not None
                   and abs(ref_shift) <= 3
                   and raw["microphone"]["near_clip_pct"] == filtered["microphone"]["near_clip_pct"] == 0
@@ -455,6 +484,8 @@ def main(argv=None):
     if input("Type SI to proceed: ").strip().upper() != "SI":
         print("[STOP] Not authorized")
         return 0
+    original_in, original_out, _ = pair(pulse, a.source, a.sink)
+    mixer_before = mixer_snapshot(original_in, original_out)
     with tempfile.TemporaryDirectory(prefix="rgd_voice_duplex_") as name:
         folder = Path(name)
         sample = folder / "test.wav"
@@ -476,6 +507,11 @@ def main(argv=None):
                 raise RuntimeError("AEC non qualificato: routing master o finestre comparabili non dimostrati")
         if pulse.defaults() != defaults:
             raise RuntimeError("Default audio modificati esternamente o dal server")
+        final_in, final_out, _ = pair(pulse, a.source, a.sink)
+        if mixer_snapshot(final_in, final_out) != mixer_before:
+            raise RuntimeError("Livelli mixer cambiati: controllare e ripristinare manualmente")
+        if raw["microphone"]["rms_pct"] <= 0:
+            raise RuntimeError("Microfono senza segnale misurabile")
     print("[DONE] Local PCM overlap observed; acoustic quality and duplex conversation not accepted.")
     return 0
 

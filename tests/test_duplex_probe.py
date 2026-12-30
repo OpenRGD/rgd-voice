@@ -1,0 +1,224 @@
+"""Offline guards and custody regressions; no real audio or module load."""
+from __future__ import annotations
+
+from array import array
+from pathlib import Path
+import math
+import signal
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import wave
+
+from rgd_voice_lab import duplex_probe as lab
+
+
+class FakePulse:
+    """Small control-plane double, never a physical acceptance result."""
+    def __init__(self):
+        self.base_source = {"name": "mic", "index": 1, "mute": False,
+                            "volume": {"mono": {"value": 50000}}}
+        self.base_sink = {"name": "speaker", "index": 2, "mute": False,
+                          "monitor_source": "reference",
+                          "volume": {"mono": {"value": 45000}}}
+        self.base_monitor = {"name": "reference", "index": 3}
+        self.args = None
+        self.module_id = 17
+        self.commands = []
+        self.default_pair = ("mic", "speaker")
+        self.foreign = [{"index": 9, "name": "module-echo-cancel",
+                         "argument": "source_name=other sink_name=other2"}]
+        self.outputs = []
+        self.inputs = []
+
+    def listing(self, kind):
+        if kind == "sources":
+            return [self.base_source, self.base_monitor] + (
+                [{"name": self.args["source_name"], "index": 4},
+                 {"name": "filter-monitor", "index": 6}] if self.args else [])
+        if kind == "sinks":
+            return [self.base_sink] + (
+                [{"name": self.args["sink_name"], "index": 5,
+                  "monitor_source": "filter-monitor"}] if self.args else [])
+        if kind == "source-outputs":
+            return self.inputs
+        if kind == "sink-inputs":
+            return self.outputs
+        if kind == "modules":
+            return self.foreign + (
+                [{"name": "module-echo-cancel", "index": self.module_id,
+                  "argument": " ".join(f"{k}={v}" for k, v in self.args.items())}]
+                if self.args else [])
+        raise AssertionError(kind)
+
+    def defaults(self):
+        return self.default_pair
+
+    def command(self, *args, timeout=3):
+        self.commands.append(args)
+        if args[:2] == ("load-module", "module-echo-cancel"):
+            self.args = dict(x.split("=", 1) for x in args[2:])
+            return str(self.module_id)
+        if args == ("unload-module", str(self.module_id)):
+            self.args = None
+            return ""
+        if args == ("info",):
+            return "Server Name: Pulse-compatible test\nServer Version: test"
+        raise AssertionError(args)
+
+
+class DuplexTests(unittest.TestCase):
+    def test_explicit_pair_uses_server_monitor_relation(self):
+        p = FakePulse()
+        source, sink, monitor = lab.pair(p, "mic", "speaker")
+        self.assertEqual((source["index"], sink["index"], monitor["index"]), (1, 2, 3))
+        p.base_sink["monitor_source"] = 3
+        self.assertEqual(lab.pair(p, "mic", "speaker")[2]["name"], "reference")
+        with self.assertRaises(ValueError):
+            lab.pair(p, "reference", "speaker")
+        for value in ("@DEFAULT_SOURCE@", "a b", "../foo/bar", ""):
+            with self.assertRaises(ValueError):
+                lab.endpoint_name(value)
+        with self.assertRaises(RuntimeError):
+            lab.pair(p, "missing", "speaker")
+
+    def test_occupied_host_prevents_filter_creation(self):
+        p = FakePulse()
+        p.inputs = [{"index": 1}]
+        with self.assertRaisesRegex(RuntimeError, "stream audio"):
+            with lab.temporary_aec(p, "mic", "speaker"):
+                self.fail("loaded")
+        self.assertEqual(p.commands, [])
+
+    def test_temporary_filter_exact_cleanup_preserves_foreign(self):
+        p = FakePulse()
+        with lab.temporary_aec(p, "mic", "speaker") as (source, sink, mid):
+            self.assertEqual(mid, 17)
+            self.assertEqual(p.args["source_master"], "mic")
+            self.assertEqual(p.args["sink_master"], "speaker")
+            self.assertEqual(p.args["aec_method"], "webrtc")
+            self.assertEqual(lab.pair(p, source, sink)[2]["name"], "filter-monitor")
+        self.assertIsNone(p.args)
+        self.assertEqual(p.commands[-1], ("unload-module", "17"))
+        self.assertEqual(p.listing("modules"), p.foreign)
+
+    def test_cleanup_on_trial_error(self):
+        p = FakePulse()
+        with self.assertRaisesRegex(ValueError, "experiment interrupted"):
+            with lab.temporary_aec(p, "mic", "speaker"):
+                raise ValueError("experiment interrupted")
+        self.assertIsNone(p.args)
+
+    def test_timeout_after_creation_recovers_only_exact_filter(self):
+        p = FakePulse()
+        real = p.command
+        def command(*args, **kwargs):
+            result = real(*args, **kwargs)
+            if args[0] == "load-module":
+                raise subprocess.TimeoutExpired("pactl", 10)
+            return result
+        with patch.object(p, "command", side_effect=command):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                with lab.temporary_aec(p, "mic", "speaker"):
+                    self.fail("entered")
+        self.assertIsNone(p.args)
+        self.assertEqual(p.commands[-1], ("unload-module", "17"))
+
+    def test_matching_module_requires_exact_masters_and_names(self):
+        args = lab.module_args("mic", "speaker", "abc")
+        row = {"name": "module-echo-cancel",
+               "argument": " ".join(f"{k}={v}" for k, v in args.items())}
+        self.assertTrue(lab.module_match(row, args))
+        self.assertFalse(lab.module_match({**row, "argument": row["argument"].replace(
+            "source_master=mic", "source_master=other")}, args))
+
+    def test_routes_identity_target_corked_and_foreign(self):
+        expected = {"probe": (SimpleNamespace(pid=42), 4)}
+        stream = {"source": 4, "corked": False, "properties": {
+            "application.name": "probe", "application.process.id": "42"}}
+        self.assertEqual(lab.check_routes([stream], "source", expected), {"probe"})
+        self.assertEqual(lab.check_routes([{**stream, "corked": True}], "source", expected), set())
+        for rows in ([{**stream, "source": 1}], [stream, stream],
+                     [{**stream, "properties": {"application.name": "probe",
+                                                "application.process.id": "99"}}],
+                     [{"source": 3, "properties": {}}]):
+            with self.assertRaises(RuntimeError):
+                lab.check_routes(rows, "source", expected)
+        master = {"owner_module": 17, "source": 1, "corked": False}
+        self.assertEqual(lab.check_routes([stream, master], "source", expected, 17, 1), {"probe"})
+        self.assertTrue(lab.module_route([master], "source", 17, 1))
+        self.assertFalse(lab.module_route([master], "source", 18, 1))
+
+    def test_stop_all_attempts_every_owned_process_on_failure(self):
+        one, two = object(), object()
+        with patch.object(lab, "stop_process", side_effect=[RuntimeError("test"), None]) as stop:
+            with self.assertRaisesRegex(RuntimeError, "Pulizia audio"):
+                lab.stop_all([(one, True), (two, False)])
+        self.assertEqual([x.args for x in stop.call_args_list], [(two, False), (one, True)])
+
+    def test_pcm_metrics_and_truncated_wav(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "signal.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(lab.RATE)
+                w.writeframes(b"\x00\x20" * lab.RATE)
+            result = lab.pcm_stats(path)
+            self.assertEqual(result["seconds"], 1)
+            self.assertEqual(result["rms_pct"], 25)
+            self.assertEqual(result["initial_halfsecond_rms_pct"], 25)
+            self.assertEqual(result["near_clip_pct"], 0)
+            path.write_bytes(path.read_bytes()[:-2])
+            with self.assertRaises(RuntimeError):
+                lab.pcm_stats(path)
+
+    def test_comparison_requires_route_levels_and_no_clipping(self):
+        mixer = {"input": {"mute": False, "volume_values": {"mono": 1}},
+                 "output": {"mute": False, "volume_values": {"mono": 2}}}
+        raw = {"window_mic_to_reference_db": -10,
+               "microphone": {"seconds": 10, "near_clip_pct": 0},
+               "speaker_monitor": {"rms_pct": 5, "seconds": 10},
+               "master_mixer_before": mixer, "master_mixer_stable": True}
+        filtered = {**raw, "window_mic_to_reference_db": -25,
+                    "aec_master_route_observed": True}
+        good = lab.compare(raw, filtered)
+        self.assertTrue(good["comparable_windows"])
+        self.assertEqual(good["relative_residual_reduction_db"], 15)
+        self.assertFalse(good["aec_quality_verified"])
+        self.assertFalse(good["double_talk_tested"])
+        for bad in ({**filtered, "aec_master_route_observed": False},
+                    {**filtered, "master_mixer_stable": False},
+                    {**filtered, "microphone": {"seconds": 10, "near_clip_pct": .1}},
+                    {**filtered, "speaker_monitor": {"rms_pct": 20, "seconds": 10}}):
+            self.assertIsNone(lab.compare(raw, bad)["relative_residual_reduction_db"])
+
+    def test_default_check_no_capture_or_module_mutation(self):
+        p = FakePulse()
+        with patch.object(lab, "Pulse", return_value=p), \
+                patch.object(lab, "trial") as trial, \
+                patch.object(lab.piper_engine.ENGINE, "synthesize_wav") as synth:
+            self.assertEqual(lab.main(["--check", "--source", "mic", "--sink", "speaker"]), 0)
+        self.assertEqual(p.commands, [("info",)])
+        trial.assert_not_called()
+        synth.assert_not_called()
+
+    def test_declined_consent_no_capture_synthesis_or_filter(self):
+        p = FakePulse()
+        with patch.object(lab, "Pulse", return_value=p), \
+                patch.object(lab.sys.stdin, "isatty", return_value=True), \
+                patch.object(lab.core, "availability", return_value="ready"), \
+                patch("builtins.input", return_value="NO"), \
+                patch.object(lab, "trial") as trial, \
+                patch.object(lab.piper_engine.ENGINE, "synthesize_wav") as synth:
+            self.assertEqual(lab.main(["--run", "--source", "mic", "--sink", "speaker",
+                                       "--compare-aec"]), 0)
+        self.assertEqual(p.commands, [])
+        trial.assert_not_called()
+        synth.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
