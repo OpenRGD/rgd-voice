@@ -41,6 +41,17 @@ constant. Normal comfortable volume only. No robot motion required.
 This is inventory only, using the current user's local Pulse-compatible
 Unix socket and pactl JSON. It prints exact source/sink names, server
 version, defaults, monitor relation, stream counts and existing AEC count.
+Each visible stream is reported with its server index, route, application,
+module (if attributable) and corked state. With both explicit endpoints
+the report distinguishes selected microphone/output/monitor routes from
+other unverified routes or unknown targets. It never treats a virtual
+name or corked state as proof of acoustic isolation. The strict isolated
+lab guard remains intentional; this is not a requirement for normal Voice
+Studio or a future full-duplex runtime. Resolve conflicting streams
+externally with operator consent; no automatic stop/unload of foreign
+services or host-specific exceptions. Production coexistence and native
+graph/ownership qualification belong to the subsequent reviewed audio
+routing/PERIPH work.
 A missing tool/socket/JSON field is HOLD; no packages are installed.
 
     read -r -p "Exact physical microphone source: " SOURCE

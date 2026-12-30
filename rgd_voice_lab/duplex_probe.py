@@ -111,9 +111,61 @@ def pair(pulse, source, sink):
     return inp, out, ref
 
 
-def quiet(pulse):
-    if pulse.listing("source-outputs") or pulse.listing("sink-inputs"):
-        raise RuntimeError("Sono presenti stream audio: chiudi gli altri test/app prima della prova")
+def stream_diagnostics(pulse, source=None, sink=None, *, source_rows=None, sink_rows=None):
+    """Describe observed stream routes, not a physical resource lease.
+
+    A route outside the selected endpoints may still share an acoustic path.
+    Do not infer isolation from a virtual name, missing client or cork state.
+    """
+    sources, sinks = pulse.listing("sources"), pulse.listing("sinks")
+    protected_source, protected_sink = set(), set()
+    if source is not None and sink is not None:
+        inp, out = named(sources, source), named(sinks, sink)
+        ref = named(sources, monitor_name(out, sources))
+        protected_source = {inp["index"], ref["index"]}
+        protected_sink = {out["index"]}
+    modules = {m.get("index"): m.get("name") for m in pulse.listing("modules")
+               if type(m.get("index")) is int}
+    result = []
+    for kind, field, endpoints, selected, rows in (
+        ("source-outputs", "source", sources, protected_source, source_rows),
+        ("sink-inputs", "sink", sinks, protected_sink, sink_rows),
+    ):
+        names = {row.get("index"): row.get("name") for row in endpoints
+                 if type(row.get("index")) is int}
+        if rows is None:
+            rows = pulse.listing(kind)
+        for row in rows:
+            target = row.get(field)
+            props = row.get("properties") or {}
+            index = row.get("index")
+            relation = ("selected_route" if target in selected else
+                        "other_route_unverified" if target in names and source is not None else
+                        "route_unclassified")
+            result.append({
+                "kind": kind, "stream": index, "endpoint_index": target,
+                "endpoint": names.get(target), "application": props.get("application.name"),
+                "module_index": row.get("owner_module"),
+                "module": modules.get(row.get("owner_module")),
+                "corked": row.get("corked"), "relation": relation,
+            })
+    return result
+
+
+def print_stream_diagnostics(rows):
+    for row in rows:
+        print("[STREAM DETAIL] " + json.dumps(row, ensure_ascii=True, sort_keys=True),
+              flush=True)
+
+
+def quiet(pulse, source=None, sink=None):
+    source_rows = pulse.listing("source-outputs")
+    sink_rows = pulse.listing("sink-inputs")
+    if source_rows or sink_rows:
+        print_stream_diagnostics(stream_diagnostics(pulse, source, sink,
+                                                   source_rows=source_rows, sink_rows=sink_rows))
+        raise RuntimeError("Sono presenti stream audio: il benchmark richiede isolamento; "
+                           "vedi STREAM DETAIL. Nessuna modifica automatica")
 
 
 def module_args(source, sink, token):
@@ -151,7 +203,7 @@ def lookup_module(pulse, args):
 @contextmanager
 def temporary_aec(pulse, source, sink):
     """Explicit lab mutation only. Never change OS defaults or unload by name."""
-    quiet(pulse)
+    quiet(pulse, source, sink)
     defaults = pulse.defaults()
     args = module_args(source, sink, uuid.uuid4().hex[:12])
     # Names are unique; no adoption of an existing filter.
@@ -230,7 +282,9 @@ def check_routes(rows, field, expected, module_id=None, master_index=None):
               and row.get(field) == master_index):
             continue
         else:
-            raise RuntimeError("Rilevato uno stream estraneo/non attribuibile: prova interrotta")
+            raise RuntimeError("Stream estraneo/non attribuibile: "
+                               f"tipo={field}, stream={row.get('index')!r}, "
+                               f"endpoint_index={row.get(field)!r}; prova interrotta")
     return seen
 
 
@@ -429,7 +483,7 @@ def compare(raw, filtered):
             "aec_quality_verified": False, "double_talk_tested": False}
 
 
-def inventory(pulse):
+def inventory(pulse, source=None, sink=None):
     for line in pulse.command("info").splitlines():
         if line.startswith(("Server Name:", "Server Version:")):
             print("[HOST] " + line)
@@ -439,8 +493,10 @@ def inventory(pulse):
     sources = pulse.listing("sources")
     for sink in pulse.listing("sinks"):
         print("[SINK] " + str(sink.get("name")) + " reference=" + monitor_name(sink, sources))
-    print("[STREAMS] capture=%d playback=%d" % (len(pulse.listing("source-outputs")),
-                                              len(pulse.listing("sink-inputs"))))
+    source_rows, sink_rows = pulse.listing("source-outputs"), pulse.listing("sink-inputs")
+    print("[STREAMS] capture=%d playback=%d" % (len(source_rows), len(sink_rows)))
+    print_stream_diagnostics(stream_diagnostics(pulse, source, sink,
+                                                source_rows=source_rows, sink_rows=sink_rows))
     print("[AEC EXISTING] " + str(sum(r.get("name") == "module-echo-cancel" for r in pulse.listing("modules"))))
     print("[NOTE] Inventory only; no capture, module load or default change.")
 
@@ -461,16 +517,16 @@ def main(argv=None):
         p.error("--run requires explicit source, sink and interactive terminal")
     pulse = Pulse()
     if not a.run:
-        inventory(pulse)
-        if a.source or a.sink:
-            if not (a.source and a.sink):
-                p.error("Specificare entrambi gli endpoint")
+        if bool(a.source) != bool(a.sink):
+            p.error("Specificare entrambi gli endpoint")
+        inventory(pulse, a.source, a.sink)
+        if a.source and a.sink:
             inp, out, ref = pair(pulse, a.source, a.sink)
             print("[PAIR] " + json.dumps({"source": inp["name"], "sink": out["name"],
                                           "reference": ref["name"]}))
         return 0
     pair(pulse, a.source, a.sink)
-    quiet(pulse)
+    quiet(pulse, a.source, a.sink)
     model = core.MODELS.get(a.model)
     if not model or model["provider"] != "Piper" or core.availability(model) != "ready":
         p.error("Select an already-installed local Piper model; no download")
@@ -495,7 +551,7 @@ def main(argv=None):
             raise RuntimeError("Durata/dimensione campione non ammessa")
         digest = hashlib.sha256(sample.read_bytes()).hexdigest()
         print(f"[SAMPLE] seconds={duration} sha256={digest}", flush=True)
-        quiet(pulse)
+        quiet(pulse, a.source, a.sink)
         raw = trial(pulse, a.source, a.sink, a.source, a.sink, folder, sample, label="RAW")
         if a.compare_aec:
             with temporary_aec(pulse, a.source, a.sink) as (source, sink, mid):

@@ -92,6 +92,41 @@ class DuplexTests(unittest.TestCase):
                 self.fail("loaded")
         self.assertEqual(p.commands, [])
 
+    def test_diagnostics_distinguish_selected_monitor_and_other_route(self):
+        p = FakePulse()
+        original = p.listing
+        def listing(kind):
+            rows = original(kind)
+            if kind == "sources":
+                return rows + [{"name": "unrelated-virtual-monitor", "index": 30}]
+            return rows
+        p.inputs = [
+            {"index": 100, "source": 1, "corked": False, "properties": {"application.name": "Recorder"}},
+            {"index": 101, "source": 3, "corked": True},
+            {"index": 102, "source": 30, "owner_module": 9, "corked": True},
+            {"index": 103, "source": 999},
+        ]
+        p.outputs = [{"index": 200, "sink": 2, "corked": False}]
+        with patch.object(p, "listing", side_effect=listing):
+            rows = lab.stream_diagnostics(p, "mic", "speaker")
+        self.assertEqual([x["relation"] for x in rows], [
+            "selected_route", "selected_route", "other_route_unverified",
+            "route_unclassified", "selected_route"])
+        self.assertEqual(rows[2]["module"], "module-echo-cancel")
+        self.assertEqual(rows[2]["endpoint"], "unrelated-virtual-monitor")
+        self.assertTrue(rows[2]["corked"])
+        self.assertEqual(rows[0]["application"], "Recorder")
+
+    def test_unrelated_stream_is_reported_not_implicitly_admitted(self):
+        p = FakePulse()
+        p.inputs = [{"index": 42, "source": 999, "corked": True}]
+        with patch.object(lab, "print_stream_diagnostics") as show:
+            with self.assertRaisesRegex(RuntimeError, "benchmark richiede isolamento"):
+                lab.quiet(p, "mic", "speaker")
+        self.assertEqual(show.call_args.args[0][0]["stream"], 42)
+        self.assertEqual(show.call_args.args[0][0]["relation"], "route_unclassified")
+        self.assertEqual(p.commands, [])
+
     def test_temporary_filter_exact_cleanup_preserves_foreign(self):
         p = FakePulse()
         with lab.temporary_aec(p, "mic", "speaker") as (source, sink, mid):
