@@ -21,6 +21,7 @@ from . import core
 from . import secrets
 from . import voice_profile
 from . import pricing
+from . import quick_preview
 
 HERE = Path(__file__).parent
 STATIC = HERE / 'static'
@@ -337,6 +338,11 @@ class Handler(BaseHTTPRequestHandler):
                     result['wer'] = core.wer(data['reference'], result['text'])
                 add_recent('stt', model_id, result['seconds'])
                 return self.reply(200, result)
+            if path == '/api/preview':
+                self.check_setup_mutation()
+                result = quick_preview.listen(data, get_settings()['sink'])
+                add_recent('tts', result['model'], result['synthesis_seconds'])
+                return self.reply(200, result)
             if path == '/api/synthesize':
                 m = core.MODELS.get(data.get('model_id'))
                 if m and m['mode'] == 'cloud' and data.get('confirm_cloud') is not True:
@@ -358,7 +364,9 @@ class Handler(BaseHTTPRequestHandler):
                 sink = core.select_endpoint('sinks', data.get('sink') or preferences['sink'])
                 if not sink:
                     raise RuntimeError('Nessun altoparlante rilevato')
-                return self.reply(200, core.playback(clip, sink))
+                with quick_preview.audio_slot():
+                    result = core.playback(clip, sink)
+                return self.reply(200, result)
             if path == '/api/delete':
                 clip = existing_clip(data.get('clip_id'))
                 clip.unlink()
@@ -368,7 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(e)
 
     def fail(self, e):
-        if isinstance(e, PermissionError):
+        if isinstance(e, quick_preview.AudioBusy):
+            code = 409
+        elif isinstance(e, PermissionError):
             code = 403
         elif isinstance(e, FileNotFoundError):
             code = 404

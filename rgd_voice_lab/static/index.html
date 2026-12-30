@@ -114,7 +114,8 @@
               <div class="studio-micro">Il profilo è un contesto audio locale, non un’identità RGD verificata; separato da Chronon e modello cognitivo. Non cambia le voci del tuo account ElevenLabs.</div>
             </div>
             <div class="tts-hint">Le voci sono strumenti audio: non definiscono identità, RGD o memoria del robot.</div>
-            <button id="tts-run" class="btn primary full">Genera la voce <span>→</span></button>
+            <div class="tts-quick-actions"><button type="button" id="tts-listen" class="btn primary">▶ Ascolta subito</button><button type="button" id="tts-run" class="btn ghost">Genera WAV</button></div>
+            <div class="quick-status" id="tts-quick-status" role="status"></div>
             <div class="output-card output-tts"><div class="output-label">ANTEPRIMA AUDIO <span id="tts-timing">—</span></div><div id="tts-output" class="muted">Genera un'anteprima per ascoltare e confrontare.</div></div>
           </section>
         </div>

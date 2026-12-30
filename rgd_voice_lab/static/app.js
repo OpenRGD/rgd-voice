@@ -113,7 +113,14 @@ function renderModels() {
     else if(m.status==='ready') {btn.textContent='Prova →'; btn.onclick=()=>{showView('lab'); $(m.type==='stt'?'stt-model':'tts-model').value=m.id; if(m.type==='tts')refreshVoices();};}
     else if(m.status==='configure') {btn.textContent='Configura'; btn.onclick=()=>showView('setup');}
     else {btn.textContent='Ambiente'; btn.disabled=true;}
-    foot.append(ready,btn);card.append(top,h,p,foot);list.appendChild(card);
+    const actions=document.createElement('div');actions.className='model-actions';actions.appendChild(btn);
+    if(m.type==='tts' && m.status==='ready') {
+      const listen=document.createElement('button');listen.type='button';listen.className='mini-btn quick-listen';listen.textContent='▶ Ascolta';
+      const status=document.createElement('div');status.className='quick-status';status.setAttribute('role','status');
+      listen.onclick=()=>previewModel(m,listen,status);
+      actions.prepend(listen);foot.append(ready,actions);card.append(top,h,p,foot,status);
+    } else {foot.append(ready,actions);card.append(top,h,p,foot);}
+    list.appendChild(card);
   });
 }
 async function install(id) {
@@ -260,7 +267,7 @@ function voiceSearchParams(more = false) {
 function voiceLanguageTag(voice) { return (voice.language || 'Multilingua').replace('_','-'); }
 function sampleFor(voice) {
   const lang = (voice.language || 'it').slice(0,2).toLowerCase();
-  return ({it:'Ciao, questa voce è un test di OpenRGD.',
+  return ({it:'Ciao, questa è una prova vocale. Come ti sembra la mia voce?',
     en:'Hello, this is a voice test for OpenRGD. How do I sound?',
     es:'Hola, esta es una prueba de voz para OpenRGD.',
     fr:'Bonjour, ceci est un essai vocal pour OpenRGD.',
@@ -282,20 +289,54 @@ async function useVoiceInLab(v) {
     toast('Voce non presente nell’account. Aggiungila prima alla libreria ElevenLabs.',true);
   }
 }
-async function previewVoice(v, holder) {
-  const m = model(v.model_id || (v.provider==='OpenAI' ? 'oa:gpt-4o-mini-tts' : 'el:eleven_flash_v2_5'));
-  if(!m || m.status!=='ready') { toast('Modello non pronto. Installa la voce o configura la chiave.',true); return; }
+function previewTiming(result) {
+  if(result.mode==='progressive_pcm') {
+    return `PCM progressivo · primo PCM ${result.first_pcm_seconds.toFixed(2)} s · primo invio al player ${result.first_write_seconds.toFixed(2)} s`;
+  }
+  const prefix=result.mode==='full_wav_fallback'?'WAV completo (fallback)':'WAV completo';
+  return `${prefix} · richiesta riproduzione ${result.playback_request_seconds.toFixed(2)} s`;
+}
+async function quickListen(m,voice,text,button,holder,controls) {
+  if(state.busy) return;
+  if(!m || m.type!=='tts' || m.status!=='ready' || !voice) {
+    toast('Seleziona un modello pronto e una voce.',true);return;
+  }
+  if(!text.trim() || text.length>650) {toast('Inserisci un testo di 1–650 caratteri.',true);return;}
+  if(!state.settings?.sink || !state.devices?.sinks.includes(state.settings.sink)) {
+    toast('Seleziona e salva prima un’uscita audio disponibile.',true);showView('devices');return;
+  }
   if(!secureCloud(m,'tts')) return;
-  await operation('Prova voce',async()=>{
-    holder.textContent='Sintesi in corso…';
-    const result=await api('/api/synthesize',{model_id:m.id,voice_id:v.id,text:sampleFor(v),confirm_cloud:m.mode==='cloud'});
-    holder.replaceChildren();
-    const player=document.createElement('audio');player.controls=true;player.preload='none';player.src=`/api/audio/${result.clip_id}`;
-    const outputButton=document.createElement('button');outputButton.className='mini-btn';outputButton.textContent='▶ Uscita selezionata';outputButton.onclick=()=>playClip(result.clip_id);
-    const note=document.createElement('span');note.className='micro-note';note.textContent=`${result.seconds.toFixed(2)} s`;
-    holder.append(player,outputButton,note);
-    toast('Anteprima generata: ascolta il risultato.');
+  await operation('Ascolto',async()=>{
+    const label=button.textContent;
+    button.disabled=true;button.textContent='In corso…';holder.textContent='Sintesi e riproduzione sull’uscita selezionata…';
+    try {
+      const result=await api('/api/preview',{model_id:m.id,voice_id:voice,text,controls,confirm_cloud:m.mode==='cloud'},{setup:true});
+      holder.textContent=previewTiming(result)+' · completato';
+      toast('Ascolto completato.');
+    } catch(e) {
+      holder.textContent='Anteprima non completata.';
+      throw e;
+    } finally {button.textContent=label;button.disabled=false;}
   });
+}
+async function previewVoice(v,holder,button) {
+  const m=model(v.model_id || (v.provider==='OpenAI' ? 'oa:gpt-4o-mini-tts' : 'el:eleven_flash_v2_5'));
+  return quickListen(m,v.id,sampleFor(v),button,holder);
+}
+async function previewModel(m,button,holder) {
+  if(state.busy)return;
+  // A local Piper model names its exact voice. Cloud uses only an already
+  // selected/saved voice; do not make a paid call for an arbitrary account voice.
+  const selected=$('tts-voice').value;
+  const validSelected=m.provider==='OpenAI'?/^[a-z]+$/.test(selected):/^[A-Za-z0-9_-]{8,80}$/.test(selected);
+  const saved=state.voiceProfile;
+  const voice=m.provider==='Piper'?m.model:
+    ($('tts-model').value===m.id && validSelected?selected:saved?.model_id===m.id?saved.voice_id:'');
+  if(!voice) {
+    showView('lab');$('tts-model').value=m.id;await refreshVoices();
+    toast('Scegli la voce e premi Ascolta subito.');return;
+  }
+  return quickListen(m,voice,sampleFor({language:m.language || 'it'}),button,holder);
 }
 function voiceCard(v, shared = false) {
   const card=document.createElement('article');card.className='voice-card';
@@ -319,10 +360,10 @@ function voiceCard(v, shared = false) {
     installBtn.onclick=()=>installVoice(v);actions.appendChild(installBtn);
   } else if(available) {
     const use=document.createElement('button');use.className='mini-btn';use.textContent='Usa →';use.onclick=()=>useVoiceInLab(v);
-    const listen=document.createElement('button');listen.className='mini-btn subtle';listen.textContent='♫ Prova';
+    const listen=document.createElement('button');listen.className='mini-btn subtle';listen.textContent='▶ Ascolta';
     actions.append(use,listen);
-    const preview=document.createElement('div');preview.className='voice-preview';card.append(badges,h,desc,qual,actions,status,preview);
-    listen.onclick=()=>previewVoice(v,preview);
+    const preview=document.createElement('div');preview.className='voice-preview quick-status';preview.setAttribute('role','status');card.append(badges,h,desc,qual,actions,status,preview);
+    listen.onclick=()=>previewVoice(v,preview,listen);
     return card;
   } else {
     const setup=document.createElement('button');setup.className='mini-btn';
@@ -613,6 +654,7 @@ $('upload-input').addEventListener('change',async(e)=>{
 });
 $('stt-run').onclick=runSTT;
 $('tts-run').onclick=runTTS;
+$('tts-listen').onclick=()=>quickListen(model($('tts-model').value),$('tts-voice').value,$('tts-text').value,$('tts-listen'),$('tts-quick-status'),studioControls());
 $('tts-model').onchange=()=>refreshVoices();
 $('tts-voice').onchange=studioBadge;
 $('studio-save-default').onclick=saveVoiceDefault;
